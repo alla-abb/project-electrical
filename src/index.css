@@ -1,0 +1,317 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cabinet-void: #0d0f0e;
+  --color-cabinet-base: #1b2022;
+  --color-cabinet-panel: #22272a;
+  --color-cabinet-bezel: #181c1f;
+  --color-cabinet-border: #3a4146;
+  --color-cabinet-border-hi: #555e64;
+  --color-cabinet-ink: #e9e4d3;
+  --color-cabinet-muted: #a1a49a;
+  --color-lcd-bg: #081511;
+  --color-lcd-ink: #5cf2b9;
+  --color-accent-brass: #d4a64a;
+  --color-accent-amber: #f59e0b;
+  --color-status-safe: #10b981;
+  --color-status-warn: #f59e0b;
+  --color-status-fault: #dc2626;
+  --font-display: "DIN Alternate", "Bahnschrift", "Barlow Condensed", "Arial Narrow", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Segoe UI", "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "SFMono-Regular", "Consolas", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #0e100f;
+    background-image:
+      radial-gradient(circle at 25% 15%, rgba(212, 166, 74, 0.04) 0%, transparent 45%),
+      repeating-linear-gradient(
+        0deg,
+        rgba(255, 255, 255, 0.012) 0px,
+        rgba(255, 255, 255, 0.012) 1px,
+        transparent 1px,
+        transparent 4px
+      );
+    color: #e9e4d3;
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    color-scheme: dark;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+}
+
+/* Authentic 1970s–80s hammered charcoal-olive steel control enclosure */
+.cabinet-enclosure {
+  background:
+    radial-gradient(circle at 12% 10%, rgba(255, 255, 255, 0.045) 0%, transparent 32%),
+    radial-gradient(circle at 82% 85%, rgba(0, 0, 0, 0.4) 0%, transparent 40%),
+    repeating-radial-gradient(
+      circle at 0 0,
+      rgba(255, 255, 255, 0.018) 0px,
+      rgba(0, 0, 0, 0.028) 2px,
+      rgba(255, 255, 255, 0.008) 4px
+    ),
+    linear-gradient(160deg, #2d3336 0%, #22272a 48%, #191d20 100%);
+  border: 2px solid #4a5256;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.72),
+    0 0 0 5px #0b0d0c,
+    0 0 0 7px #3b4246,
+    0 24px 55px rgba(0, 0, 0, 0.78);
+}
+
+/* Rubber weatherproof gasket seam inside cabinet rim */
+.cabinet-gasket {
+  border: 1.5px solid #0b0d0c;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    inset 0 3px 12px rgba(0, 0, 0, 0.65);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.015) 0%, rgba(0, 0, 0, 0.18) 100%),
+    #1f2427;
+}
+
+/* Riveted brushed-brass / anodized-steel engraved nameplate */
+.nameplate-metal {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.025) 0px,
+      rgba(255, 255, 255, 0.025) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(180deg, #323739 0%, #1b1f21 48%, #141719 100%);
+  border: 1.5px solid #8a7340;
+  box-shadow:
+    inset 0 1px 0 rgba(244, 219, 152, 0.3),
+    inset 0 -2px 3px rgba(0, 0, 0, 0.6),
+    0 3px 8px rgba(0, 0, 0, 0.5);
+}
+
+/* Embossed retro plastic Dymo label strip */
+.dymo-label {
+  background: linear-gradient(180deg, #1b1e20 0%, #0d0f10 100%);
+  border: 1px solid #3c4145;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.6);
+  letter-spacing: 0.09em;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85);
+}
+
+.panel-recess {
+  background: linear-gradient(180deg, #131719 0%, #181c1f 100%);
+  border: 1px solid #333a3e;
+  box-shadow:
+    inset 0 3px 8px rgba(0, 0, 0, 0.72),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.panel-plate {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.008) 0px,
+      rgba(255, 255, 255, 0.008) 2px,
+      transparent 2px,
+      transparent 5px
+    ),
+    linear-gradient(180deg, #272d30 0%, #1f2427 100%);
+  border: 1px solid #41494e;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.5),
+    0 3px 10px rgba(0, 0, 0, 0.45);
+}
+
+/* Recessed vintage green-phosphor VFD digital window */
+.lcd-screen {
+  background:
+    linear-gradient(180deg, rgba(92, 242, 185, 0.06) 0%, transparent 45%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.25) 0px,
+      rgba(0, 0, 0, 0.25) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    #06130f;
+  border: 2px solid #2b3432;
+  box-shadow:
+    inset 0 3px 10px rgba(0, 0, 0, 0.9),
+    inset 0 0 0 1px rgba(92, 242, 185, 0.12),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.lcd-screen-off {
+  background: #0d100f;
+  border: 2px solid #252b29;
+  box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.9);
+}
+
+/* Vintage CRT oscilloscope housing */
+.crt-bezel {
+  background: linear-gradient(180deg, #16191b 0%, #0e1112 100%);
+  border: 3px solid #3c4347;
+  box-shadow:
+    inset 0 0 0 2px #090b0b,
+    inset 0 6px 18px rgba(0, 0, 0, 0.85),
+    0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+/* Tactile industrial hazard stripe strictly for breaker collar / overload interlock */
+.hazard-stripe {
+  background: repeating-linear-gradient(
+    -45deg,
+    #d99b1e 0px,
+    #d99b1e 7px,
+    #141718 7px,
+    #141718 14px
+  );
+}
+
+/* Stamped cabinet ventilation louvers */
+.vent-louver {
+  height: 5px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #090b0c 0%, #1a1f22 65%, #3d4449 100%);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.9);
+}
+
+/* Chrome bezel for vintage jewel pilot lamps */
+.pilot-chrome {
+  background: conic-gradient(from 135deg, #d7dce0, #69737a, #f1f5f9, #4a5258, #c7ced3, #5c656c, #d7dce0);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.7), inset 0 1px 1px rgba(255, 255, 255, 0.5);
+}
+
+/* Vintage bakelite analog slider */
+input[type="range"].scada-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 7px;
+  border-radius: 2px;
+  background: #0c0e0f;
+  border: 1px solid #3c4347;
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.85);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].scada-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 20px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #d4a64a 0%, #9b7328 50%, #5b4316 100%);
+  border: 1px solid #0e0f10;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 196, 0.65), 0 2px 4px rgba(0, 0, 0, 0.75);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 140ms ease;
+}
+
+input[type="range"].scada-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.07);
+  filter: brightness(1.12);
+}
+
+input[type="range"].scada-slider::-moz-range-thumb {
+  width: 14px;
+  height: 20px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #d4a64a 0%, #9b7328 50%, #5b4316 100%);
+  border: 1px solid #0e0f10;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.75);
+}
+
+.scada-input {
+  background-color: #0e1213;
+  border: 1px solid #3d4549;
+  color: #efe9d6;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.65);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.scada-input:focus {
+  outline: none;
+  border-color: #d4a64a;
+  box-shadow: 0 0 0 2px rgba(212, 166, 74, 0.25), inset 0 1px 3px rgba(0, 0, 0, 0.65);
+}
+
+.scada-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #121618;
+}
+::-webkit-scrollbar-thumb {
+  background: #3d4549;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #576166;
+}
+
+/* Dedicated print-to-PDF light-paper engineering report */
+.print-only-report {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+    font-size: 9.5pt;
+    line-height: 1.38;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-report {
+    display: block !important;
+    color: #0f172a !important;
+    background: #ffffff !important;
+  }
+
+  .print-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
