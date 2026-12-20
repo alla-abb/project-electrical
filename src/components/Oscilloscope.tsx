@@ -262,6 +262,7 @@ export function Oscilloscope({
         ctx.textAlign = 'center';
         ctx.fillText('1.0× Td (Design)', x1, padT + 12);
 
+        const legendStep = Math.min(112, pw / series.length);
         series.forEach((s, idx) => {
           ctx.strokeStyle = s.color;
           ctx.lineWidth = 2;
@@ -272,7 +273,11 @@ export function Oscilloscope({
 
           ctx.fillStyle = s.color;
           ctx.textAlign = 'left';
-          ctx.fillText(`${s.name}: ${s.pct.toFixed(0)}%`, padL + 6 + idx * 112, 17);
+          ctx.fillText(
+            pw < 420 ? `${s.name.split(' ')[0]} ${s.pct.toFixed(0)}%` : `${s.name}: ${s.pct.toFixed(0)}%`,
+            padL + 4 + idx * legendStep,
+            17
+          );
         });
 
         ctx.fillStyle = '#82bda6';
@@ -341,13 +346,16 @@ export function Oscilloscope({
 
           ctx.fillStyle = phaseColors[p];
           ctx.textAlign = 'left';
-          ctx.fillText(phaseLabels[p], padL + 8 + p * 84, 17);
+          const phaseGap = pw < 480 ? 52 : 84;
+          ctx.fillText(pw < 480 ? phaseLabels[p].split(' ')[0] : phaseLabels[p], padL + 6 + p * phaseGap, 17);
         }
 
         ctx.fillStyle = '#d9d4c2';
         ctx.textAlign = 'right';
         ctx.fillText(
-          `f=${motor.frequencyHz} Hz · cosφ=${motor.powerFactor.toFixed(2)} · lag=${((phiLag * 180) / Math.PI).toFixed(1)}° · V_L=${motor.voltageV}V · I_L=${motor.currentA}A`,
+          pw < 560
+            ? `${motor.frequencyHz}Hz · cosφ=${motor.powerFactor.toFixed(2)}`
+            : `f=${motor.frequencyHz} Hz · cosφ=${motor.powerFactor.toFixed(2)} · lag=${((phiLag * 180) / Math.PI).toFixed(1)}° · V_L=${motor.voltageV}V · I_L=${motor.currentA}A`,
           padL + pw,
           17
         );

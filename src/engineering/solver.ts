@@ -953,7 +953,7 @@ export function buildCsvExport(state: AppState, res: AnalysisResult): string {
 export function buildComparisonCsv(runs: SavedRun[]): string {
   const esc = (v: string | number) => {
     const s = String(v);
-    return s.includes(',') || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
+    return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const header = [
     'Run Label', 'Timestamp', 'Status', 'Pout (kW)', 'Speed (rpm)', 'Tnom (N·m)', 'Td (N·m)',

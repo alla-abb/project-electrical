@@ -51,7 +51,7 @@ export function CouplingCrossSectionSvg({
   const rBolt = (Dbc / 2) * s;
   const rOut = (Do / 2) * s;
   const rInnerShroud = Math.max(rBolt + (db / 2) * s + 1.5, ((Do - 2 * ts) / 2) * s);
-  const rSpigot = Math.min(Math.max(rShaft + 3, (spigotDiaMm / 2) * s), rHub - 2);
+  const rSpigot = Math.max(rShaft + 1, Math.min(Math.max(rShaft + 3, (spigotDiaMm / 2) * s), rHub - 2));
 
   const wTf = Math.max(6, tf * s);
   const wLh = Math.max(wTf + 10, lh * s);

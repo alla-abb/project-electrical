@@ -64,10 +64,10 @@ export function PrintReport({
 
       {/* Dual Vector Schematics */}
       <div className="grid grid-cols-5 gap-3 mb-4 print-avoid-break">
-        <div className="col-span-3">
+        <div className="col-span-3" data-pdf-svg="cross-section">
           <CouplingCrossSectionSvg geometry={geometry} res={res} powered printMode />
         </div>
-        <div className="col-span-2">
+        <div className="col-span-2" data-pdf-svg="end-view">
           <CouplingEndViewSvg geometry={geometry} res={res} powered printMode />
         </div>
       </div>

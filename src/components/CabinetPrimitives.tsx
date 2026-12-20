@@ -3,6 +3,7 @@ import type { StatusLevel } from '../engineering/data';
 
 /** Slotted vintage pan-head enclosure screw */
 export function HexBolt({ className = '', angle = 32 }: { className?: string; angle?: number }) {
+  const gradId = React.useId();
   return (
     <svg
       width="18"
@@ -12,9 +13,9 @@ export function HexBolt({ className = '', angle = 32 }: { className?: string; an
       className={`select-none pointer-events-none shrink-0 ${className}`}
     >
       <circle cx="11" cy="11" r="9.5" fill="#0d0f10" stroke="#4f585d" strokeWidth="1" />
-      <circle cx="11" cy="11" r="7.5" fill="url(#screwGrad)" stroke="#1b1f21" strokeWidth="0.9" />
+      <circle cx="11" cy="11" r="7.5" fill={`url(#${gradId})`} stroke="#1b1f21" strokeWidth="0.9" />
       <defs>
-        <radialGradient id="screwGrad" cx="35%" cy="30%" r="75%">
+        <radialGradient id={gradId} cx="35%" cy="30%" r="75%">
           <stop offset="0%" stopColor="#9aa3a8" />
           <stop offset="55%" stopColor="#525a5f" />
           <stop offset="100%" stopColor="#262b2e" />
@@ -322,7 +323,9 @@ export function ChromeToggleSwitch({
       onClick={() => onChange(!checked)}
       className="inline-flex items-center gap-2 px-2 py-1 rounded-[2px] bg-[#161a1d] border border-[#3b4247] hover:border-[#d4a64a] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4a64a]"
     >
-      <span className="font-mono text-[10px] text-[#c7c2b0] whitespace-nowrap">{label}</span>
+      {label && (
+        <span className="font-mono text-[10px] text-[#c7c2b0] whitespace-nowrap">{label}</span>
+      )}
       {/* Hex nut + bat handle */}
       <span className="relative w-7 h-4 rounded-full bg-[#0b0d0e] border border-[#5a6267] flex items-center shrink-0">
         <span
@@ -442,6 +445,7 @@ export function AnalogDialGauge({
   formatVal?: (v: number) => string;
   status?: StatusLevel;
 }) {
+  const faceGradId = React.useId();
   const cx = 100;
   const cy = 98;
   const r = 68;
@@ -556,7 +560,7 @@ export function AnalogDialGauge({
         aria-label={`${label}: ${formatVal(value)} ${unit}`}
       >
         <defs>
-          <linearGradient id={`face-${label.replace(/\W/g, '')}`} x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={faceGradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={powered ? '#f2ebd4' : '#a9a494'} />
             <stop offset="70%" stopColor={powered ? '#e5dbc0' : '#948f80'} />
             <stop offset="100%" stopColor={powered ? '#cfc29f' : '#7b776b'} />
@@ -568,7 +572,7 @@ export function AnalogDialGauge({
           width="194"
           height="108"
           rx="3"
-          fill={`url(#face-${label.replace(/\W/g, '')})`}
+          fill={`url(#${faceGradId})`}
           stroke="#1b1915"
           strokeWidth="2"
         />

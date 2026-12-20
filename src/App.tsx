@@ -3,7 +3,7 @@ import {
   AlertTriangle,
   BookmarkPlus,
   Download,
-  FileCode2,
+  FileDown,
   FileJson,
   FileSpreadsheet,
   Printer,
@@ -46,7 +46,7 @@ import {
   type DrawerTab,
 } from './components/DiagnosticDrawer';
 import { PrintReport } from './components/PrintReport';
-import { generateOfflineSingleFileHtml } from './utils/offlineExporter';
+import { exportCouplingPdf } from './utils/pdfReport';
 
 const STATE_STORAGE_KEY = 'rfc_analyzer_state_v1';
 const RUNS_STORAGE_KEY = 'rfc_analyzer_runs_v1';
@@ -113,6 +113,7 @@ export default function App() {
   const [undoGeometry, setUndoGeometry] = useState<CouplingGeometry | null>(null);
   const [runDraftLabel, setRunDraftLabel] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const saveMenuRef = useRef<HTMLDivElement | null>(null);
@@ -257,12 +258,18 @@ export default function App() {
     showToast('Removed saved run');
   };
 
-  const handleExportOfflineHtml = () => {
-    const html = generateOfflineSingleFileHtml(state, savedRuns);
-    const slug = (state.metadata.sampleId || 'coupling').replace(/[^a-z0-9-_]/gi, '_');
-    triggerDownload(html, `${slug}_offline_analyzer.html`, 'text/html;charset=utf-8');
-    setExportOpen(false);
-    showToast('Downloaded standalone offline single-file HTML');
+  const handleDownloadPdf = async () => {
+    if (pdfBusy) return;
+    clickSfx(false);
+    setPdfBusy(true);
+    try {
+      const filename = await exportCouplingPdf(state, res, savedRuns);
+      showToast(`Downloaded PDF report: ${filename}`);
+    } catch {
+      showToast('Could not generate PDF — try Browser Print from Export menu');
+    } finally {
+      setPdfBusy(false);
+    }
   };
 
   const handleExportCsv = () => {
@@ -474,14 +481,6 @@ export default function App() {
                     <div className="absolute right-0 mt-1.5 z-30 w-60 p-1.5 rounded-[3px] bg-[#191e20] border border-[#6e5d38] shadow-2xl flex flex-col gap-0.5">
                       <button
                         type="button"
-                        onClick={handleExportOfflineHtml}
-                        className="flex items-center gap-2 px-2.5 py-2 text-left text-[11px] font-mono text-[#f3dc97] hover:bg-white/[0.06] rounded-[2px] cursor-pointer"
-                      >
-                        <FileCode2 className="w-3.5 h-3.5 shrink-0" />
-                        Download Offline HTML
-                      </button>
-                      <button
-                        type="button"
                         onClick={handleExportCsv}
                         className="flex items-center gap-2 px-2.5 py-2 text-left text-[11px] font-mono text-[#e9e4d3] hover:bg-white/[0.06] rounded-[2px] cursor-pointer"
                       >
@@ -507,6 +506,17 @@ export default function App() {
                         <Upload className="w-3.5 h-3.5 shrink-0" />
                         Import JSON Backup
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExportOpen(false);
+                          window.print();
+                        }}
+                        className="flex items-center gap-2 px-2.5 py-2 text-left text-[11px] font-mono text-[#a9a598] hover:bg-white/[0.06] rounded-[2px] cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5 shrink-0" />
+                        Browser Print Dialog
+                      </button>
                     </div>
                   )}
                   <input
@@ -520,14 +530,12 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    clickSfx(false);
-                    window.print();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono font-bold rounded-[2px] bg-[#d4a64a] text-[#14120c] hover:bg-[#e5be6b] transition-colors cursor-pointer whitespace-nowrap"
+                  disabled={pdfBusy}
+                  onClick={() => void handleDownloadPdf()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono font-bold rounded-[2px] bg-[#d4a64a] text-[#14120c] hover:bg-[#e5be6b] disabled:opacity-60 disabled:cursor-wait transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Printer className="w-3.5 h-3.5" />
-                  Print PDF
+                  <FileDown className="w-3.5 h-3.5" />
+                  {pdfBusy ? 'Generating PDF…' : 'Print PDF'}
                 </button>
               </div>
             </div>

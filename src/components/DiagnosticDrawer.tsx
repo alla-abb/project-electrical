@@ -155,15 +155,15 @@ export function DiagnosticDrawer({
               <button
                 type="button"
                 onClick={onApplyRecommended}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold rounded-sm bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold rounded-sm bg-[#d4a64a] text-[#14120c] hover:bg-[#e5be6b] transition-colors cursor-pointer whitespace-nowrap"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Apply Recommended Sizing
               </button>
             </div>
-            <div className="overflow-x-auto border border-[#2a3444] rounded-sm">
+            <div className="overflow-x-auto border border-[#3a4146] rounded-sm">
               <table className="w-full text-left font-mono text-xs">
-                <thead className="bg-[#0f151d] text-slate-400 border-b border-[#2a3444]">
+                <thead className="bg-[#161a1c] text-slate-400 border-b border-[#3a4146]">
                   <tr>
                     <th className="py-2 px-3">Parameter</th>
                     <th className="py-2 px-2">Sym.</th>
@@ -174,11 +174,11 @@ export function DiagnosticDrawer({
                     <th className="py-2 px-3">Standard Basis</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#202937] tabular-nums">
+                <tbody className="divide-y divide-[#2e3438] tabular-nums">
                   {res.reverseRows.map((row) => (
                     <tr key={row.symbol} className="hover:bg-white/[0.02]">
                       <td className="py-1.5 px-3 text-slate-200">{row.param}</td>
-                      <td className="py-1.5 px-2 text-cyan-300">{row.symbol}</td>
+                      <td className="py-1.5 px-2 text-[#f3dc97]">{row.symbol}</td>
                       <td className="py-1.5 px-3 text-right text-slate-100">
                         {row.measured} {row.unit}
                       </td>
@@ -228,9 +228,9 @@ export function DiagnosticDrawer({
               <h3 className="font-mono text-xs font-bold text-slate-200 mb-2">
                 Component Stress & Safety Factor Summary ({motor.criterion === 'vonMises' ? 'Governing: von Mises' : 'Governing: Tresca / Max Shear'})
               </h3>
-              <div className="overflow-x-auto border border-[#2a3444] rounded-sm">
+              <div className="overflow-x-auto border border-[#3a4146] rounded-sm">
                 <table className="w-full text-left font-mono text-xs">
-                  <thead className="bg-[#0f151d] text-slate-400 border-b border-[#2a3444]">
+                  <thead className="bg-[#161a1c] text-slate-400 border-b border-[#3a4146]">
                     <tr>
                       <th className="py-2 px-3">Component / Mode</th>
                       <th className="py-2 px-2">Formula</th>
@@ -242,14 +242,14 @@ export function DiagnosticDrawer({
                       <th className="py-2 px-3">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#202937] tabular-nums">
+                  <tbody className="divide-y divide-[#2e3438] tabular-nums">
                     {res.stresses.map((s) => (
                       <tr key={s.id} className={s.status === 'FAULT' ? 'bg-red-950/20' : 'hover:bg-white/[0.02]'}>
                         <td className="py-2 px-3">
                           <div className="text-slate-100 font-semibold">{s.component} · {s.mode}</div>
                           <div className="text-[10.5px] font-sans text-slate-400">{s.note}</div>
                         </td>
-                        <td className="py-2 px-2 text-cyan-300 text-[10.5px] whitespace-nowrap">{s.formulaLabel}</td>
+                        <td className="py-2 px-2 text-[#f3dc97] text-[10.5px] whitespace-nowrap">{s.formulaLabel}</td>
                         <td className="py-2 px-3 text-right text-slate-100 font-semibold">{s.stressMpa.toFixed(2)}</td>
                         <td className="py-2 px-3 text-right text-slate-300">{s.sfTresca.toFixed(2)}</td>
                         <td className="py-2 px-3 text-right text-slate-300">{s.sfVonMises.toFixed(2)}</td>
@@ -278,9 +278,9 @@ export function DiagnosticDrawer({
               <h3 className="font-mono text-xs font-bold text-slate-200 mb-2">
                 Geometry, Wrench Clearance & Collision Checks
               </h3>
-              <div className="overflow-x-auto border border-[#2a3444] rounded-sm">
+              <div className="overflow-x-auto border border-[#3a4146] rounded-sm">
                 <table className="w-full text-left font-mono text-xs">
-                  <thead className="bg-[#0f151d] text-slate-400 border-b border-[#2a3444]">
+                  <thead className="bg-[#161a1c] text-slate-400 border-b border-[#3a4146]">
                     <tr>
                       <th className="py-2 px-3">Check</th>
                       <th className="py-2 px-3 text-right">Measured</th>
@@ -290,12 +290,12 @@ export function DiagnosticDrawer({
                       <th className="py-2 px-3">Rationale</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#202937] tabular-nums">
+                  <tbody className="divide-y divide-[#2e3438] tabular-nums">
                     {res.geometryChecks.map((g) => (
                       <tr key={g.id} className={g.status === 'FAULT' ? 'bg-red-950/20' : 'hover:bg-white/[0.02]'}>
                         <td className="py-2 px-3 text-slate-100 font-semibold">{g.name}</td>
                         <td className="py-2 px-3 text-right text-slate-200">{g.measuredLabel}</td>
-                        <td className="py-2 px-3 text-cyan-300">{g.requirementLabel}</td>
+                        <td className="py-2 px-3 text-[#f3dc97]">{g.requirementLabel}</td>
                         <td className={`py-2 px-3 text-right ${g.marginMm < 0 ? 'text-red-400' : 'text-emerald-300'}`}>
                           {g.marginMm >= 0 ? '+' : ''}{g.marginMm.toFixed(1)} mm
                         </td>
@@ -325,7 +325,7 @@ export function DiagnosticDrawer({
                       'plain'
                     )
                   }
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono rounded-sm bg-[#0f151d] border border-[#354255] text-slate-200 hover:border-cyan-400 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono rounded-sm bg-[#161a1c] border border-[#495156] text-slate-200 hover:border-[#d4a64a] cursor-pointer"
                 >
                   {copiedKey === 'plain' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedKey === 'plain' ? 'Copied Text' : 'Copy Plain Text'}
@@ -338,7 +338,7 @@ export function DiagnosticDrawer({
                       'latex'
                     )
                   }
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono rounded-sm bg-[#0f151d] border border-[#354255] text-cyan-300 hover:border-cyan-400 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono rounded-sm bg-[#161a1c] border border-[#495156] text-[#f3dc97] hover:border-[#d4a64a] cursor-pointer"
                 >
                   {copiedKey === 'latex' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedKey === 'latex' ? 'Copied LaTeX' : 'Copy LaTeX'}
@@ -350,7 +350,7 @@ export function DiagnosticDrawer({
               {res.equations.map((eq, idx) => (
                 <div key={idx} className="panel-recess rounded-sm p-3 flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] text-cyan-400">{eq.section}</span>
+                    <span className="font-mono text-[10px] text-[#d4a64a]">{eq.section}</span>
                     <span className="text-xs font-semibold text-slate-200">{eq.title}</span>
                   </div>
                   <div className="font-mono text-[11px] text-slate-400 mt-1">{eq.symbolic}</div>
@@ -369,7 +369,7 @@ export function DiagnosticDrawer({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="panel-recess rounded-sm p-3">
                 <div className="font-mono text-[10px] text-slate-400">Total Assembly Mass</div>
-                <div className="font-mono text-xl font-bold text-cyan-300 tabular-nums mt-0.5">
+                <div className="font-mono text-xl font-bold text-[#f3dc97] tabular-nums mt-0.5">
                   {res.totalMassKg.toFixed(2)} <span className="text-xs text-slate-400">kg</span>
                 </div>
               </div>
@@ -393,9 +393,9 @@ export function DiagnosticDrawer({
               </div>
             </div>
 
-            <div className="overflow-x-auto border border-[#2a3444] rounded-sm">
+            <div className="overflow-x-auto border border-[#3a4146] rounded-sm">
               <table className="w-full text-left font-mono text-xs">
-                <thead className="bg-[#0f151d] text-slate-400 border-b border-[#2a3444]">
+                <thead className="bg-[#161a1c] text-slate-400 border-b border-[#3a4146]">
                   <tr>
                     <th className="py-2 px-3">BOM Item</th>
                     <th className="py-2 px-3">Specification</th>
@@ -405,20 +405,20 @@ export function DiagnosticDrawer({
                     <th className="py-2 px-3 text-right">Est. Cost (USD)</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#202937] tabular-nums">
+                <tbody className="divide-y divide-[#2e3438] tabular-nums">
                   {res.bom.map((b) => (
                     <tr key={b.item} className="hover:bg-white/[0.02]">
                       <td className="py-2 px-3 text-slate-100 font-semibold">{b.item}</td>
                       <td className="py-2 px-3 text-slate-300 font-sans text-[11.5px]">{b.spec}</td>
-                      <td className="py-2 px-3 text-right text-cyan-300">{b.qty}</td>
+                      <td className="py-2 px-3 text-right text-[#f3dc97]">{b.qty}</td>
                       <td className="py-2 px-3 text-right text-slate-300">{b.unitMassKg.toFixed(3)} kg</td>
                       <td className="py-2 px-3 text-right text-slate-100 font-semibold">{b.totalMassKg.toFixed(3)} kg</td>
                       <td className="py-2 px-3 text-right text-emerald-300">${b.estCostUsd.toFixed(2)}</td>
                     </tr>
                   ))}
-                  <tr className="bg-[#0f151d] font-bold">
+                  <tr className="bg-[#161a1c] font-bold">
                     <td colSpan={4} className="py-2 px-3 text-slate-200">Total Coupling Assembly Estimate</td>
-                    <td className="py-2 px-3 text-right text-cyan-300">{res.totalMassKg.toFixed(3)} kg</td>
+                    <td className="py-2 px-3 text-right text-[#f3dc97]">{res.totalMassKg.toFixed(3)} kg</td>
                     <td className="py-2 px-3 text-right text-emerald-300">${res.totalCostUsd.toFixed(2)}</td>
                   </tr>
                 </tbody>
@@ -451,7 +451,7 @@ export function DiagnosticDrawer({
                 />
                 <button
                   type="submit"
-                  className="px-3 py-1 text-xs font-mono font-semibold rounded-sm bg-cyan-500 text-slate-950 hover:bg-cyan-400 cursor-pointer whitespace-nowrap"
+                  className="px-3 py-1 text-xs font-mono font-semibold rounded-sm bg-[#d4a64a] text-[#14120c] hover:bg-[#e5be6b] cursor-pointer whitespace-nowrap"
                 >
                   + Snapshot Current Run
                 </button>
@@ -473,7 +473,7 @@ export function DiagnosticDrawer({
                   <button
                     type="button"
                     onClick={() => triggerDownload(buildComparisonCsv(savedRuns), 'coupling_run_comparison.csv', 'text/csv;charset=utf-8')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono rounded-sm bg-[#0f151d] border border-[#354255] text-slate-200 hover:border-cyan-400 cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono rounded-sm bg-[#161a1c] border border-[#495156] text-slate-200 hover:border-[#d4a64a] cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Export Comparison CSV
@@ -487,11 +487,11 @@ export function DiagnosticDrawer({
                 No saved lab runs yet. Snapshot your current measured configuration, then modify or auto-size to compare runs side by side (persisted locally in your browser).
               </div>
             ) : (
-              <div className="overflow-x-auto border border-[#2a3444] rounded-sm">
+              <div className="overflow-x-auto border border-[#3a4146] rounded-sm">
                 <table className="w-full text-left font-mono text-xs tabular-nums">
-                  <thead className="bg-[#0f151d] text-slate-400 border-b border-[#2a3444]">
+                  <thead className="bg-[#161a1c] text-slate-400 border-b border-[#3a4146]">
                     <tr>
-                      <th className="py-2 px-3 sticky left-0 bg-[#0f151d]">Metric</th>
+                      <th className="py-2 px-3 sticky left-0 bg-[#161a1c]">Metric</th>
                       {savedRuns.map((run) => (
                         <th key={run.id} className="py-2 px-3 min-w-[165px]">
                           <div className="flex items-center justify-between gap-2">
@@ -499,7 +499,7 @@ export function DiagnosticDrawer({
                               {run.label}
                             </span>
                             {baseRun?.id === run.id && (
-                              <span className="text-[9px] text-cyan-300">BASE</span>
+                              <span className="text-[9px] text-[#f3dc97]">BASE</span>
                             )}
                           </div>
                           <div className="text-[10px] font-normal text-slate-500 mt-0.5">{run.timestamp}</div>
@@ -507,7 +507,7 @@ export function DiagnosticDrawer({
                             <button
                               type="button"
                               onClick={() => onLoadRun(run)}
-                              className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                              className="inline-flex items-center gap-1 text-[10px] text-[#f3dc97] hover:text-[#fef3c7] cursor-pointer"
                             >
                               <Upload className="w-3 h-3" /> Load
                             </button>
@@ -523,7 +523,7 @@ export function DiagnosticDrawer({
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#202937]">
+                  <tbody className="divide-y divide-[#2e3438]">
                     {[
                       { label: 'Overall Verdict', render: (r: SavedRun) => <StatusTag status={r.summary.status} /> },
                       { label: 'Output Power (kW)', val: (r: SavedRun) => r.summary.powerOutKw, fmt: (v: number) => v.toFixed(2) },
@@ -542,7 +542,7 @@ export function DiagnosticDrawer({
                       { label: 'Est. Cost (USD)', val: (r: SavedRun) => r.summary.estCostUsd, fmt: (v: number) => `$${v.toFixed(2)}` },
                     ].map((row) => (
                       <tr key={row.label} className="hover:bg-white/[0.02]">
-                        <td className="py-1.5 px-3 text-slate-300 sticky left-0 bg-[#151b24]">{row.label}</td>
+                        <td className="py-1.5 px-3 text-[#ded9c8] sticky left-0 bg-[#1f2427]">{row.label}</td>
                         {savedRuns.map((run) => {
                           if (row.render) {
                             return <td key={run.id} className="py-1.5 px-3 text-slate-100">{row.render(run)}</td>;
