@@ -233,11 +233,19 @@ export function CouplingCrossSectionSvg({
         stroke={shaftStr}
         strokeWidth="1.4"
       />
-      {/* Subtle shaft rotation direction arrows when energized */}
+      {/* Subtle shaft rotation direction arrows when energized & running */}
       {powered && (
-        <g opacity="0.7" stroke={dimColor} strokeWidth="1.1" fill="none">
-          <path d={`M ${cx - wLh - wShaftExt + 10} ${cy - rShaft - 9} Q ${cx - wLh - wShaftExt + 14} ${cy - rShaft - 14} ${cx - wLh - wShaftExt + 18} ${cy - rShaft - 9}`} />
-          <path d={`M ${cx + wLh + wShaftExt - 18} ${cy - rShaft - 9} Q ${cx + wLh + wShaftExt - 14} ${cy - rShaft - 14} ${cx + wLh + wShaftExt - 10} ${cy - rShaft - 9}`} />
+        <g opacity="0.88" stroke={dimColor} strokeWidth="1.25" fill="none">
+          <path
+            className={!printMode ? 'shaft-spin-arrow' : undefined}
+            style={!printMode ? { animationDuration: `${Math.max(0.32, Math.min(1.4, 900 / Math.max(150, res.speedRpm))).toFixed(2)}s` } : undefined}
+            d={`M ${cx - wLh - wShaftExt + 8} ${cy - rShaft - 9} Q ${cx - wLh - wShaftExt + 14} ${cy - rShaft - 16} ${cx - wLh - wShaftExt + 20} ${cy - rShaft - 9}`}
+          />
+          <path
+            className={!printMode ? 'shaft-spin-arrow' : undefined}
+            style={!printMode ? { animationDuration: `${Math.max(0.32, Math.min(1.4, 900 / Math.max(150, res.speedRpm))).toFixed(2)}s` } : undefined}
+            d={`M ${cx + wLh + wShaftExt - 20} ${cy - rShaft - 9} Q ${cx + wLh + wShaftExt - 14} ${cy - rShaft - 16} ${cx + wLh + wShaftExt - 8} ${cy - rShaft - 9}`}
+          />
         </g>
       )}
       <text x={cx - wLh - wShaftExt + 5} y={cy + 3.5} fill={txtColor} fontSize="8" fontFamily="var(--font-mono)">

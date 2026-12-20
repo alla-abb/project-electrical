@@ -8,7 +8,9 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  CouplingGeometry,
   GroupMetadata,
+  MaterialSelection,
   MotorInputs,
   SavedRun,
   StatusLevel,
@@ -18,10 +20,19 @@ import {
   triggerDownload,
   type AnalysisResult,
 } from '../engineering/solver';
-import { Oscilloscope } from './Oscilloscope';
+import { Oscilloscope, type DolTransientSnapshot } from './Oscilloscope';
+import { TorqueSequencePanel } from './TorqueSequencePanel';
+import { MetrologyFitsPanel } from './MetrologyFitsPanel';
+import {
+  computeBoltClampingAndSlip,
+  type MetrologyState,
+} from '../engineering/reverseEng';
+import { sfx } from '../utils/sfxEngine';
 
 export type DrawerTab =
   | 'scope'
+  | 'metrology'
+  | 'torque'
   | 'reverse'
   | 'validation'
   | 'equations'
@@ -47,10 +58,18 @@ export function DiagnosticDrawer({
   activeTab,
   onTabChange,
   motor,
+  geometry,
+  materials,
   res,
   powered,
+  running = true,
+  dolTransient = null,
   savedRuns,
   metadata,
+  metrology,
+  onMetrologyChange,
+  onApplyMeanToGeometry,
+  onSelectHubMaterial,
   onApplyRecommended,
   onMetadataChange,
   onLoadRun,
@@ -60,10 +79,18 @@ export function DiagnosticDrawer({
   activeTab: DrawerTab;
   onTabChange: (tab: DrawerTab) => void;
   motor: MotorInputs;
+  geometry: CouplingGeometry;
+  materials: MaterialSelection;
   res: AnalysisResult;
   powered: boolean;
+  running?: boolean;
+  dolTransient?: DolTransientSnapshot | null;
   savedRuns: SavedRun[];
   metadata: GroupMetadata;
+  metrology: MetrologyState;
+  onMetrologyChange: (next: MetrologyState) => void;
+  onApplyMeanToGeometry: (patch: Partial<CouplingGeometry>) => void;
+  onSelectHubMaterial: (hubId: string) => void;
   onApplyRecommended: () => void;
   onMetadataChange: (patch: Partial<GroupMetadata>) => void;
   onLoadRun: (run: SavedRun) => void;
@@ -75,6 +102,7 @@ export function DiagnosticDrawer({
   const [baselineId, setBaselineId] = useState<string>('');
 
   const handleCopy = (text: string, key: string) => {
+    sfx.playSnapshotSave();
     if (navigator.clipboard) {
       navigator.clipboard.writeText(text).catch(() => {});
     }
@@ -82,8 +110,18 @@ export function DiagnosticDrawer({
     setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1600);
   };
 
+  const frictionSlip = computeBoltClampingAndSlip(
+    geometry,
+    materials,
+    res.torqueDesignNm,
+    0.2,
+    metrology.frictionMu
+  );
+
   const tabs: { id: DrawerTab; label: string; count?: string }[] = [
     { id: 'scope', label: 'Oscilloscope' },
+    { id: 'metrology', label: 'Metrology & Fits' },
+    { id: 'torque', label: 'Torque Sequence' },
     { id: 'reverse', label: 'Reverse Sizing' },
     {
       id: 'validation',
@@ -138,7 +176,14 @@ export function DiagnosticDrawer({
       {/* Tab Content */}
       <div className="p-4">
         {activeTab === 'scope' && (
-          <Oscilloscope motor={motor} res={res} powered={powered} />
+          <Oscilloscope
+            motor={motor}
+            geometry={geometry}
+            res={res}
+            powered={powered}
+            running={running}
+            dolTransient={dolTransient}
+          />
         )}
 
         {activeTab === 'reverse' && (
@@ -307,6 +352,39 @@ export function DiagnosticDrawer({
                 </table>
               </div>
             </div>
+
+            {/* Advisory Preload Friction-Grip Slip Verification */}
+            <div>
+              <h3 className="font-mono text-xs font-bold text-slate-200 mb-2">
+                Joint Friction-Grip Slip Check (Advisory · μ = {metrology.frictionMu.toFixed(2)})
+              </h3>
+              <div className="overflow-x-auto border border-[#3a4146] rounded-sm">
+                <table className="w-full text-left font-mono text-xs">
+                  <tbody className="tabular-nums">
+                    <tr className="hover:bg-white/[0.02]">
+                      <td className="py-2 px-3 text-slate-100 font-semibold">
+                        Flange Face Friction Grip ({frictionSlip.nBolts}×M{frictionSlip.boltDiaMm} Cl {frictionSlip.boltClassId})
+                      </td>
+                      <td className="py-2 px-2 text-[#f3dc97] text-[10.5px] whitespace-nowrap">
+                        T_fric = μ · n · F_i · (D_bc / 2)
+                      </td>
+                      <td className="py-2 px-3 text-right text-emerald-300 font-semibold whitespace-nowrap">
+                        {frictionSlip.frictionTorqueNm.toFixed(0)} N·m
+                      </td>
+                      <td className="py-2 px-3 text-right text-slate-300 whitespace-nowrap">
+                        vs T_d {res.torqueDesignNm.toFixed(0)} N·m
+                      </td>
+                      <td className="py-2 px-3 text-right font-semibold whitespace-nowrap">
+                        SF {frictionSlip.slipSF.toFixed(2)}×
+                      </td>
+                      <td className="py-2 px-3 text-right">
+                        <StatusTag status={frictionSlip.status} />
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 
@@ -462,7 +540,10 @@ export function DiagnosticDrawer({
                     Baseline:
                     <select
                       value={baseRun?.id ?? ''}
-                      onChange={(e) => setBaselineId(e.target.value)}
+                      onChange={(e) => {
+                        sfx.playSelectChange();
+                        setBaselineId(e.target.value);
+                      }}
                       className="scada-input px-2 py-1 text-[11px]"
                     >
                       {savedRuns.map((r) => (
@@ -472,7 +553,10 @@ export function DiagnosticDrawer({
                   </label>
                   <button
                     type="button"
-                    onClick={() => triggerDownload(buildComparisonCsv(savedRuns), 'coupling_run_comparison.csv', 'text/csv;charset=utf-8')}
+                    onClick={() => {
+                      sfx.playPrintPaper();
+                      triggerDownload(buildComparisonCsv(savedRuns), 'coupling_run_comparison.csv', 'text/csv;charset=utf-8');
+                    }}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono rounded-sm bg-[#161a1c] border border-[#495156] text-slate-200 hover:border-[#d4a64a] cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -571,6 +655,28 @@ export function DiagnosticDrawer({
           </div>
         )}
 
+        {activeTab === 'metrology' && (
+          <MetrologyFitsPanel
+            geometry={geometry}
+            materials={materials}
+            res={res}
+            metrology={metrology}
+            onChange={onMetrologyChange}
+            onApplyMeanToGeometry={onApplyMeanToGeometry}
+            onSelectHubMaterial={onSelectHubMaterial}
+          />
+        )}
+
+        {activeTab === 'torque' && (
+          <TorqueSequencePanel
+            geometry={geometry}
+            materials={materials}
+            torqueDesignNm={res.torqueDesignNm}
+            frictionMu={metrology.frictionMu}
+            powered={powered}
+          />
+        )}
+
         {activeTab === 'metadata' && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {[
@@ -588,7 +694,10 @@ export function DiagnosticDrawer({
                 <input
                   type={f.type ?? 'text'}
                   value={metadata[f.key as keyof GroupMetadata]}
-                  onChange={(e) => onMetadataChange({ [f.key]: e.target.value })}
+                  onChange={(e) => {
+                    sfx.playTypingTick();
+                    onMetadataChange({ [f.key]: e.target.value });
+                  }}
                   className="scada-input px-2.5 py-1.5 text-xs font-sans"
                 />
               </label>
@@ -598,7 +707,10 @@ export function DiagnosticDrawer({
               <textarea
                 rows={3}
                 value={metadata.notes}
-                onChange={(e) => onMetadataChange({ notes: e.target.value })}
+                onChange={(e) => {
+                  sfx.playTypingTick();
+                  onMetadataChange({ notes: e.target.value });
+                }}
                 className="scada-input px-2.5 py-1.5 text-xs font-sans resize-y"
               />
             </label>

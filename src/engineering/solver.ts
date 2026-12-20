@@ -556,9 +556,10 @@ export function solveCoupling(
     boltCrushStress,
   ];
 
-  // Max allowable nominal torque before lowest component hits its targetSF
+  // Max allowable transmitted shaft torque before lowest component hits its targetSF
+  // (sfGoverning is evaluated at torqueDesignNm, so scaling torqueDesignNm yields the exact torque limit)
   const minRatio = Math.min(...stresses.map((s) => s.sfGoverning / s.targetSF));
-  const maxAllowableTorqueNm = torqueNomNm * Math.max(0.01, minRatio);
+  const maxAllowableTorqueNm = torqueDesignNm * Math.max(0.01, minRatio);
 
   // Geometry & Collision Validation Checks
   const hubWall = (dh - d) / 2;
@@ -976,6 +977,126 @@ export function buildComparisonCsv(runs: SavedRun[]): string {
     ].map(esc).join(','));
   }
   return lines.join('\n');
+}
+
+export interface TorsionalHarmonic {
+  id: string;
+  label: string;
+  shortLabel: string;
+  freqHz: number;
+  baseAmp: number;       // normalized excitation weight (0..1)
+  amplification: number; // 1-DOF dynamic magnification factor M(f)
+  responseAmp: number;   // baseAmp * amplification
+  sepPct: number;        // |f - fn| / fn * 100
+  status: StatusLevel;
+}
+
+export interface TorsionalSpectrum {
+  ktNmPerRad: number;
+  jEqKgM2: number;
+  jShaftKgM2: number;
+  dampingRatio: number;
+  fnHz: number;
+  shaftFreqHz: number;
+  fMaxHz: number;
+  harmonics: TorsionalHarmonic[];
+  closest: TorsionalHarmonic;
+  status: StatusLevel;
+}
+
+/** Evaluates 1-DOF shaft-coupling torsional natural frequency against motor & coupling excitation harmonics */
+export function computeTorsionalSpectrum(
+  motor: MotorInputs,
+  geometry: CouplingGeometry,
+  res: AnalysisResult
+): TorsionalSpectrum {
+  const L = Math.max(0.01, geometry.shaftSpanMm / 1000);
+  const GPa = res.shaftMat.G * 1e9;
+  const ktNmPerRad = (GPa * res.polarInertiaM4) / L;
+  // Rayleigh uniform-shaft effective inertia contribution (1/3 of shaft polar mass inertia)
+  const jShaftKgM2 = res.shaftMat.density * L * res.polarInertiaM4;
+  const jEqKgM2 = Math.max(1e-6, res.couplingInertiaKgM2 + jShaftKgM2 / 3);
+  const fnHz = Math.sqrt(ktNmPerRad / jEqKgM2) / (2 * Math.PI);
+  const dampingRatio = 0.04; // typical lightly damped steel shaft/keyed coupling
+
+  const mag = (fHz: number) => {
+    const r = fHz / Math.max(1e-3, fnHz);
+    return 1 / Math.sqrt(Math.pow(1 - r * r, 2) + Math.pow(2 * dampingRatio * r, 2));
+  };
+
+  const fr = res.speedRpm / 60;
+  const nBolts = Math.max(2, Math.round(geometry.n));
+  const fe2 = 2 * Math.max(1, motor.frequencyHz);
+
+  const rawList: { id: string; label: string; shortLabel: string; freqHz: number; baseAmp: number }[] = [
+    { id: '1x', label: '1× Running Speed', shortLabel: '1×fr', freqHz: fr, baseAmp: 1.0 },
+    { id: '2x', label: '2× Misalignment', shortLabel: '2×fr', freqHz: 2 * fr, baseAmp: 0.65 },
+    { id: '3x', label: '3× Looseness', shortLabel: '3×fr', freqHz: 3 * fr, baseAmp: 0.35 },
+    { id: 'bolt', label: `${nBolts}× Bolt-Pass`, shortLabel: `${nBolts}×fr`, freqHz: nBolts * fr, baseAmp: 0.45 },
+    { id: 'line2x', label: '2× AC Line Ripple', shortLabel: '2×fe', freqHz: fe2, baseAmp: motor.mode === 'ac3' ? 0.85 : 0.45 },
+  ];
+
+  const harmonics: TorsionalHarmonic[] = rawList.map((h) => {
+    const amplification = mag(h.freqHz);
+    const sepPct = (Math.abs(h.freqHz - fnHz) / Math.max(1e-3, fnHz)) * 100;
+    const status: StatusLevel = sepPct <= 10 ? 'FAULT' : sepPct <= 20 ? 'WARN' : 'SAFE';
+    return {
+      ...h,
+      amplification,
+      responseAmp: h.baseAmp * amplification,
+      sepPct,
+      status,
+    };
+  });
+
+  harmonics.sort((a, b) => a.freqHz - b.freqHz);
+
+  let closest = harmonics[0];
+  for (const h of harmonics) {
+    if (h.sepPct < closest.sepPct) closest = h;
+  }
+
+  const maxHarmonicHz = Math.max(...harmonics.map((h) => h.freqHz));
+  const fMaxHz = Math.max(150, Math.ceil((Math.max(fnHz * 1.45, maxHarmonicHz * 1.18)) / 50) * 50);
+
+  return {
+    ktNmPerRad,
+    jEqKgM2,
+    jShaftKgM2,
+    dampingRatio,
+    fnHz,
+    shaftFreqHz: fr,
+    fMaxHz,
+    harmonics,
+    closest,
+    status: closest.status,
+  };
+}
+
+/** Shared NEMA B / IEC cage induction motor torque multiplier T(n)/T_nom via Kloss relation + deep-bar locked-rotor boost */
+export function getRatedSlip(motor: MotorInputs): number {
+  return motor.mode === 'ac3'
+    ? Math.max(0.015, Math.min(0.12, motor.slipPct / 100))
+    : 0.035;
+}
+
+export function evalInductionTorqueMul(
+  speedFracOfSync: number,
+  ratedSlip: number,
+  breakdownMul = 2.55
+): number {
+  const s = Math.max(0, Math.min(1, 1 - speedFracOfSync));
+  if (s <= 1e-4) return 0;
+  const sn = Math.max(0.015, Math.min(0.12, ratedSlip));
+  const kb = Math.max(1.5, breakdownMul);
+  // Solve s_n / s_m + s_m / s_n = 2 * kb so curve passes identically through (s_n, 1.0)
+  const sm = sn * (kb + Math.sqrt(kb * kb - 1));
+  const baseKloss = (2 * kb) / (s / sm + sm / s);
+  // Smooth deep-bar rotor skin-effect factor (0 at s=sn, realistic ~1.55x T_nom at s=1.0 locked rotor)
+  const deepBarProgress = Math.max(0, (s - sn) / Math.max(0.01, 1 - sn));
+  const lockedRotorBoost = 1 + 0.85 * Math.pow(deepBarProgress, 2.2);
+  // Keep breakdown peak capped near kb so the curve stays strictly physical
+  return Math.min(kb * 1.02, baseKloss * lockedRotorBoost);
 }
 
 export function triggerDownload(content: string, filename: string, mime: string) {

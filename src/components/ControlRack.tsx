@@ -12,6 +12,7 @@ import {
 } from '../engineering/data';
 import type { AnalysisResult } from '../engineering/solver';
 import { ChromeToggleSwitch, RotarySelectorSwitch } from './CabinetPrimitives';
+import { sfx } from '../utils/sfxEngine';
 
 /** Controlled number input that allows clearing/typing decimals smoothly before clamping on blur */
 function FieldRow({
@@ -81,6 +82,12 @@ function FieldRow({
             onBlur={(e) => {
               setFocused(false);
               commit(e.target.value);
+              sfx.playTypingTick();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Enter') {
+                sfx.playTypingTick();
+              }
             }}
             className="scada-input w-[74px] px-1.5 py-0.5 text-right text-[11px]"
           />
@@ -95,7 +102,12 @@ function FieldRow({
           step={step}
           disabled={disabled}
           value={Math.max(min, Math.min(max, Number.isFinite(value) ? value : min))}
-          onChange={(e) => onChange(parseFloat(e.target.value))}
+          onChange={(e) => {
+            const next = parseFloat(e.target.value);
+            onChange(next);
+            const norm = max > min ? (next - min) / (max - min) : 0;
+            sfx.playSliderTick(norm);
+          }}
           className="scada-slider"
         />
       )}
@@ -119,7 +131,10 @@ function SectionGroup({
     <div className="border-b border-[#343b3f] last:border-b-0">
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          sfx.playLatchLock();
+          setOpen((o) => !o);
+        }}
         className="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
       >
         <span className="flex items-center gap-1.5 font-mono text-[11px] font-bold tracking-wide text-[#eae4d1]">
@@ -144,7 +159,6 @@ export function ControlRack({
   onMaterialsChange,
   onApplyRecommended,
   onUndoGeometry,
-  onSwitchClick,
 }: {
   motor: MotorInputs;
   geometry: CouplingGeometry;
@@ -156,7 +170,6 @@ export function ControlRack({
   onMaterialsChange: (patch: Partial<MaterialSelection>) => void;
   onApplyRecommended: () => void;
   onUndoGeometry: () => void;
-  onSwitchClick: () => void;
 }) {
   return (
     <aside className="panel-plate rounded-[3px] flex flex-col overflow-hidden">
@@ -168,10 +181,7 @@ export function ControlRack({
           {canUndo && (
             <button
               type="button"
-              onClick={() => {
-                onSwitchClick();
-                onUndoGeometry();
-              }}
+              onClick={onUndoGeometry}
               title="Undo last auto-size change"
               className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono rounded-[2px] bg-[#1f2528] border border-[#4a5256] text-[#e5dec8] hover:border-[#d4a64a] transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -181,10 +191,7 @@ export function ControlRack({
           )}
           <button
             type="button"
-            onClick={() => {
-              onSwitchClick();
-              onApplyRecommended();
-            }}
+            onClick={onApplyRecommended}
             title="Snap all dimensions to DIN 6885-1 / ISO recommended sizing"
             className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono font-bold rounded-[2px] bg-[#d4a64a]/20 border border-[#d4a64a]/70 text-[#f3dc97] hover:bg-[#d4a64a]/30 transition-colors cursor-pointer whitespace-nowrap"
           >
@@ -204,7 +211,7 @@ export function ControlRack({
           leftValue="mech"
           rightValue="ac3"
           onChange={(val) => {
-            onSwitchClick();
+            sfx.playRotaryDetent();
             onMotorChange({ mode: val as 'mech' | 'ac3' });
           }}
         />
@@ -216,7 +223,10 @@ export function ControlRack({
               <div className="flex items-center gap-1.5">
                 <select
                   value={motor.powerUnit}
-                  onChange={(e) => onMotorChange({ powerUnit: e.target.value as 'kW' | 'HP' })}
+                  onChange={(e) => {
+                    sfx.playSelectChange();
+                    onMotorChange({ powerUnit: e.target.value as 'kW' | 'HP' });
+                  }}
                   className="scada-input px-1.5 py-0.5 text-[10px]"
                 >
                   <option value="kW">kW</option>
@@ -228,7 +238,7 @@ export function ControlRack({
                   onLabel="P_IN"
                   offLabel="P_OUT"
                   onChange={(next) => {
-                    onSwitchClick();
+                    sfx.playToggleSnap(next);
                     onMotorChange({ powerIsInput: next });
                   }}
                 />
@@ -291,7 +301,10 @@ export function ControlRack({
                 <span className="text-[10px] text-[#a1a49a]">Freq (Hz)</span>
                 <select
                   value={motor.frequencyHz}
-                  onChange={(e) => onMotorChange({ frequencyHz: Number(e.target.value) })}
+                  onChange={(e) => {
+                    sfx.playSelectChange();
+                    onMotorChange({ frequencyHz: Number(e.target.value) });
+                  }}
                   className="scada-input px-1.5 py-1 text-[11px]"
                 >
                   <option value={50}>50 Hz</option>
@@ -302,7 +315,10 @@ export function ControlRack({
                 <span className="text-[10px] text-[#a1a49a]">Poles (p)</span>
                 <select
                   value={motor.poles}
-                  onChange={(e) => onMotorChange({ poles: Number(e.target.value) })}
+                  onChange={(e) => {
+                    sfx.playSelectChange();
+                    onMotorChange({ poles: Number(e.target.value) });
+                  }}
                   className="scada-input px-1.5 py-1 text-[11px]"
                 >
                   {[2, 4, 6, 8, 10, 12].map((p) => (
@@ -340,6 +356,7 @@ export function ControlRack({
               SERVICE_CLASSES.find((sc) => Math.abs(sc.ks - motor.serviceFactor) < 0.01)?.ks ?? 'custom'
             }
             onChange={(e) => {
+              sfx.playSelectChange();
               if (e.target.value !== 'custom') {
                 onMotorChange({ serviceFactor: parseFloat(e.target.value) });
               }
@@ -375,7 +392,7 @@ export function ControlRack({
           leftValue="tresca"
           rightValue="vonMises"
           onChange={(val) => {
-            onSwitchClick();
+            sfx.playRotaryDetent();
             onMotorChange({ criterion: val as 'tresca' | 'vonMises' });
           }}
         />
@@ -396,7 +413,10 @@ export function ControlRack({
           <span className="text-[10.5px] text-[#ded9c8]">Shaft Material</span>
           <select
             value={materials.shaftId}
-            onChange={(e) => onMaterialsChange({ shaftId: e.target.value })}
+            onChange={(e) => {
+              sfx.playSelectChange();
+              onMaterialsChange({ shaftId: e.target.value });
+            }}
             className="scada-input px-2 py-1 text-[11px]"
           >
             {SHAFT_MATERIALS.map((m) => (
@@ -410,7 +430,10 @@ export function ControlRack({
           <span className="text-[10.5px] text-[#ded9c8]">Parallel Key Material</span>
           <select
             value={materials.keyId}
-            onChange={(e) => onMaterialsChange({ keyId: e.target.value })}
+            onChange={(e) => {
+              sfx.playSelectChange();
+              onMaterialsChange({ keyId: e.target.value });
+            }}
             className="scada-input px-2 py-1 text-[11px]"
           >
             {SHAFT_MATERIALS.map((m) => (
@@ -424,7 +447,10 @@ export function ControlRack({
           <span className="text-[10.5px] text-[#ded9c8]">Hub & Flange Material</span>
           <select
             value={materials.hubId}
-            onChange={(e) => onMaterialsChange({ hubId: e.target.value })}
+            onChange={(e) => {
+              sfx.playSelectChange();
+              onMaterialsChange({ hubId: e.target.value });
+            }}
             className="scada-input px-2 py-1 text-[11px]"
           >
             {HUB_MATERIALS.map((m) => (
@@ -438,7 +464,10 @@ export function ControlRack({
           <span className="text-[10.5px] text-[#ded9c8]">Bolt Property Class</span>
           <select
             value={materials.boltId}
-            onChange={(e) => onMaterialsChange({ boltId: e.target.value })}
+            onChange={(e) => {
+              sfx.playSelectChange();
+              onMaterialsChange({ boltId: e.target.value });
+            }}
             className="scada-input px-2 py-1 text-[11px]"
           >
             {BOLT_MATERIALS.map((m) => (
@@ -523,7 +552,10 @@ export function ControlRack({
             <span className="text-[10.5px] text-[#ded9c8]">Bolt Count n</span>
             <select
               value={geometry.n}
-              onChange={(e) => onGeometryChange({ n: Number(e.target.value) })}
+              onChange={(e) => {
+                sfx.playSelectChange();
+                onGeometryChange({ n: Number(e.target.value) });
+              }}
               className="scada-input px-2 py-1 text-[11px]"
             >
               {[3, 4, 6, 8, 10, 12].map((cnt) => (
@@ -535,7 +567,10 @@ export function ControlRack({
             <span className="text-[10.5px] text-[#ded9c8]">ISO Bolt db</span>
             <select
               value={geometry.db}
-              onChange={(e) => onGeometryChange({ db: Number(e.target.value) })}
+              onChange={(e) => {
+                sfx.playSelectChange();
+                onGeometryChange({ db: Number(e.target.value) });
+              }}
               className="scada-input px-2 py-1 text-[11px]"
             >
               {ISO_METRIC_BOLTS.map((b) => (
@@ -575,7 +610,7 @@ export function ControlRack({
               onLabel="AUTO"
               offLabel="MAN."
               onChange={(next) => {
-                onSwitchClick();
+                sfx.playToggleSnap(next);
                 onGeometryChange({
                   autoKey: next,
                   keyB: res.stdKey.b,

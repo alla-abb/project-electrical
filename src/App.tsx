@@ -1,13 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookmarkPlus,
+  DoorClosed,
   Download,
   FileDown,
   FileJson,
   FileSpreadsheet,
   Printer,
   Upload,
+  Volume2,
 } from 'lucide-react';
 import {
   PRESETS,
@@ -21,6 +23,8 @@ import {
 } from './engineering/data';
 import {
   buildCsvExport,
+  evalInductionTorqueMul,
+  getRatedSlip,
   solveCoupling,
   summarizeRun,
   triggerDownload,
@@ -29,10 +33,10 @@ import {
   AnalogDialGauge,
   BrassRivet,
   CabinetLatch,
-  ChromeToggleSwitch,
   HexBolt,
   LcdReadout,
   MainBreakerSwitch,
+  StartStopStation,
   StatusLed,
   VentLouvers,
 } from './components/CabinetPrimitives';
@@ -47,6 +51,18 @@ import {
 } from './components/DiagnosticDrawer';
 import { PrintReport } from './components/PrintReport';
 import { exportCouplingPdf } from './utils/pdfReport';
+import { sfx, type AudioSettings } from './utils/sfxEngine';
+import { AudioSettingsOverlay } from './components/AudioSettingsOverlay';
+import {
+  EnclosureDoorOverlay,
+  type DoorState,
+} from './components/EnclosureDoorOverlay';
+import {
+  METROLOGY_STORAGE_KEY,
+  loadMetrologyState,
+  type MetrologyState,
+} from './engineering/reverseEng';
+import type { DolTransientSnapshot } from './components/Oscilloscope';
 
 const STATE_STORAGE_KEY = 'rfc_analyzer_state_v1';
 const RUNS_STORAGE_KEY = 'rfc_analyzer_runs_v1';
@@ -79,51 +95,33 @@ function loadSavedRuns(): SavedRun[] {
   return [];
 }
 
-/** Tiny offline mechanical relay/toggle click synthesized via Web Audio API (no external audio files) */
-function playRelayClick(heavy = false) {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = heavy ? 'triangle' : 'square';
-    osc.frequency.setValueAtTime(heavy ? 180 : 620, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(heavy ? 55 : 140, ctx.currentTime + (heavy ? 0.065 : 0.025));
-    gain.gain.setValueAtTime(heavy ? 0.14 : 0.05, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + (heavy ? 0.07 : 0.028));
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + (heavy ? 0.075 : 0.032));
-    setTimeout(() => ctx.close().catch(() => {}), 150);
-  } catch {
-    // ignore if audio blocked
-  }
-}
-
 export default function App() {
   const [state, setState] = useState<AppState>(loadInitialState);
   const [savedRuns, setSavedRuns] = useState<SavedRun[]>(loadSavedRuns);
+  const [metrology, setMetrology] = useState<MetrologyState>(() =>
+    loadMetrologyState(loadInitialState().geometry)
+  );
   const [powered, setPowered] = useState(true);
-  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [running, setRunning] = useState(true);
   const [activeTab, setActiveTab] = useState<DrawerTab>('scope');
   const [exportOpen, setExportOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [audioOpen, setAudioOpen] = useState(false);
+  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => sfx.getSettings());
   const [undoGeometry, setUndoGeometry] = useState<CouplingGeometry | null>(null);
   const [runDraftLabel, setRunDraftLabel] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [dolTransient, setDolTransient] = useState<DolTransientSnapshot | null>(null);
+  const [doorState, setDoorState] = useState<DoorState>('closed');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const saveMenuRef = useRef<HTMLDivElement | null>(null);
-
-  const clickSfx = useCallback(
-    (heavy = false) => {
-      if (soundEnabled) playRelayClick(heavy);
-    },
-    [soundEnabled]
-  );
+  const audioMenuRef = useRef<HTMLDivElement | null>(null);
+  const prevStatusRef = useRef<string | null>(null);
+  const lastAlertMsRef = useRef(0);
+  const dolRafRef = useRef<number | null>(null);
+  const doorTimersRef = useRef<number[]>([]);
 
   const res = useMemo(
     () => solveCoupling(state.motor, state.geometry, state.materials),
@@ -146,9 +144,134 @@ export default function App() {
     }
   }, [savedRuns]);
 
-  // Close Save / Export popovers on outside click or Escape key
   useEffect(() => {
-    if (!exportOpen && !saveOpen) return;
+    try {
+      localStorage.setItem(METROLOGY_STORAGE_KEY, JSON.stringify(metrology));
+    } catch {
+      // ignore quota errors
+    }
+  }, [metrology]);
+
+  const motorActive = powered && running;
+  const overloaded = res.overallStatus === 'FAULT' || res.overallStatus === 'WARN';
+  const dolActive = Boolean(dolTransient?.active);
+  const cabinetAudible = doorState === 'open' || doorState === 'opening';
+
+  const clearDoorTimers = () => {
+    doorTimersRef.current.forEach((id) => window.clearTimeout(id));
+    doorTimersRef.current = [];
+  };
+
+  const stopDolTransient = () => {
+    if (dolRafRef.current !== null) {
+      cancelAnimationFrame(dolRafRef.current);
+      dolRafRef.current = null;
+    }
+    setDolTransient(null);
+  };
+
+  const handleUnlatchDoor = () => {
+    if (doorState !== 'closed') return;
+    clearDoorTimers();
+    sfx.unlock();
+    sfx.playDoorLatch();
+    setDoorState('unlatching');
+
+    const t1 = window.setTimeout(() => {
+      setDoorState('opening');
+      sfx.playHingeCreak();
+    }, 220);
+
+    const t2 = window.setTimeout(() => {
+      if (powered) sfx.playDegaussZap(0.8);
+    }, 640);
+
+    const t3 = window.setTimeout(() => {
+      setDoorState('open');
+    }, 1220);
+
+    doorTimersRef.current = [t1, t2, t3];
+  };
+
+  const handleCloseDoor = () => {
+    if (doorState !== 'open') return;
+    clearDoorTimers();
+    stopDolTransient();
+    setAudioOpen(false);
+    setSaveOpen(false);
+    setExportOpen(false);
+    sfx.playDoorClose();
+    setDoorState('closing');
+
+    const t1 = window.setTimeout(() => {
+      setDoorState('closed');
+    }, 700);
+    doorTimersRef.current = [t1];
+  };
+
+  // Unlock offline Web Audio SFX engine cleanly on the first user gesture
+  useEffect(() => {
+    const unlockOnce = () => {
+      sfx.unlock();
+      if (cabinetAudible) {
+        sfx.syncMotorHum(motorActive, state.motor.frequencyHz, res.peakUtilizationPct / 100, overloaded);
+      }
+    };
+    window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
+    window.addEventListener('keydown', unlockOnce, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Subtle load-responsive 50/60 Hz transformer & motor ambient hum (quiet while door is closed)
+  useEffect(() => {
+    const surgeLoad = dolActive ? 1.55 : 1.0;
+    sfx.syncMotorHum(
+      cabinetAudible && motorActive,
+      state.motor.frequencyHz,
+      (res.peakUtilizationPct / 100) * surgeLoad,
+      overloaded || dolActive
+    );
+  }, [cabinetAudible, motorActive, state.motor.frequencyHz, res.peakUtilizationPct, overloaded, dolActive]);
+
+  // Audible annunciator alert on transitions into WARN or FAULT (throttled)
+  useEffect(() => {
+    if (!powered || doorState !== 'open') {
+      prevStatusRef.current = res.overallStatus;
+      return;
+    }
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = res.overallStatus;
+    if (prev === null || prev === res.overallStatus) return;
+    const now = performance.now();
+    if (now - lastAlertMsRef.current < 450) return;
+    lastAlertMsRef.current = now;
+    if (res.overallStatus === 'FAULT') {
+      sfx.playFaultAlarm(2);
+    } else if (res.overallStatus === 'WARN' && prev === 'SAFE') {
+      sfx.playWarningChirp();
+    }
+  }, [powered, doorState, res.overallStatus]);
+
+  useEffect(() => {
+    return () => {
+      clearDoorTimers();
+      if (dolRafRef.current !== null) cancelAnimationFrame(dolRafRef.current);
+      sfx.syncMotorHum(false, 50, 0, false);
+    };
+  }, []);
+
+  const handleAudioSettingsChange = (patch: Partial<AudioSettings>) => {
+    const updated = sfx.updateSettings(patch);
+    setAudioSettings(updated);
+  };
+
+  // Close Audio / Save / Export popovers on outside click or Escape key
+  useEffect(() => {
+    if (!exportOpen && !saveOpen && !audioOpen) return;
     const onDown = (e: MouseEvent) => {
       if (exportOpen && exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
         setExportOpen(false);
@@ -156,11 +279,15 @@ export default function App() {
       if (saveOpen && saveMenuRef.current && !saveMenuRef.current.contains(e.target as Node)) {
         setSaveOpen(false);
       }
+      if (audioOpen && audioMenuRef.current && !audioMenuRef.current.contains(e.target as Node)) {
+        setAudioOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setExportOpen(false);
         setSaveOpen(false);
+        setAudioOpen(false);
       }
     };
     window.addEventListener('mousedown', onDown);
@@ -169,7 +296,7 @@ export default function App() {
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [exportOpen, saveOpen]);
+  }, [exportOpen, saveOpen, audioOpen]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -195,7 +322,7 @@ export default function App() {
   const handlePresetSelect = (id: string) => {
     const preset = PRESETS.find((p) => p.id === id);
     if (!preset) return;
-    clickSfx(false);
+    sfx.playSelectChange();
     setUndoGeometry(null);
     setState((prev) => ({
       ...prev,
@@ -208,6 +335,7 @@ export default function App() {
   };
 
   const handleApplyRecommended = () => {
+    sfx.playSafeChime();
     setUndoGeometry({ ...state.geometry });
     setState((prev) => ({
       ...prev,
@@ -219,12 +347,14 @@ export default function App() {
 
   const handleUndoGeometry = () => {
     if (!undoGeometry) return;
+    sfx.playUndoZip();
     setState((prev) => ({ ...prev, geometry: { ...undoGeometry } }));
     setUndoGeometry(null);
     showToast('Restored previous measured geometry');
   };
 
   const handleSaveRun = (label: string) => {
+    sfx.playSnapshotSave();
     const clean = label.trim() || `Lab Run #${savedRuns.length + 1}`;
     const newRun: SavedRun = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -242,6 +372,7 @@ export default function App() {
   };
 
   const handleLoadRun = (run: SavedRun) => {
+    sfx.playRotaryDetent();
     setUndoGeometry({ ...state.geometry });
     setState((prev) => ({
       ...prev,
@@ -254,16 +385,17 @@ export default function App() {
   };
 
   const handleDeleteRun = (id: string) => {
+    sfx.playDeleteClunk();
     setSavedRuns((prev) => prev.filter((r) => r.id !== id));
     showToast('Removed saved run');
   };
 
   const handleDownloadPdf = async () => {
     if (pdfBusy) return;
-    clickSfx(false);
+    sfx.playPrintPaper();
     setPdfBusy(true);
     try {
-      const filename = await exportCouplingPdf(state, res, savedRuns);
+      const filename = await exportCouplingPdf(state, res, savedRuns, metrology);
       showToast(`Downloaded PDF report: ${filename}`);
     } catch {
       showToast('Could not generate PDF — try Browser Print from Export menu');
@@ -273,6 +405,7 @@ export default function App() {
   };
 
   const handleExportCsv = () => {
+    sfx.playPrintPaper();
     const csv = buildCsvExport(state, res);
     const slug = (state.metadata.sampleId || 'coupling').replace(/[^a-z0-9-_]/gi, '_');
     triggerDownload(csv, `${slug}_analysis.csv`, 'text/csv;charset=utf-8');
@@ -281,6 +414,7 @@ export default function App() {
   };
 
   const handleExportJson = () => {
+    sfx.playPrintPaper();
     const slug = (state.metadata.sampleId || 'coupling').replace(/[^a-z0-9-_]/gi, '_');
     triggerDownload(JSON.stringify({ state, savedRuns }, null, 2), `${slug}_backup.json`, 'application/json');
     setExportOpen(false);
@@ -308,6 +442,127 @@ export default function App() {
     };
     reader.readAsText(file);
   };
+
+  // Rated line current derived accurately for both 3Φ AC and Mechanical modes
+  const ratedCurrentA =
+    state.motor.mode === 'ac3'
+      ? state.motor.currentA
+      : (res.powerInKw * 1000) /
+        (Math.sqrt(3) * Math.max(100, state.motor.voltageV) * Math.max(0.1, state.motor.powerFactor));
+
+  const handleDolInject = () => {
+    if (!powered) {
+      showToast('Close Main Breaker (I · ON) before injecting DOL start');
+      return;
+    }
+    stopDolTransient();
+    setRunning(true);
+    sfx.playDolInject(state.motor.frequencyHz);
+
+    const durationMs = 2600;
+    const startTs = performance.now();
+    const baseTorqueNm = res.torqueNomNm;
+    const ks = Math.max(1, state.motor.serviceFactor);
+    const sn = getRatedSlip(state.motor);
+    const ratedPf = Math.max(0.15, Math.min(0.99, state.motor.powerFactor));
+    const lockedRotorPf = Math.min(ratedPf, 0.30);
+    let peakTorqueMul = 1;
+    let trippedFault = false;
+
+    showToast('DOL Inject: full-voltage locked-rotor start surge (~6.2× I_n)');
+
+    const tick = (now: number) => {
+      const u = Math.min(1, (now - startTs) / durationMs);
+      // Realistic induction-motor S-curve acceleration from standstill (0 rpm) to rated speed (1 - sn) * n_s
+      const speedFactor =
+        u < 0.08
+          ? 0.03 * (u / 0.08)
+          : u < 0.72
+            ? 0.03 + 0.87 * Math.pow((u - 0.08) / 0.64, 1.55)
+            : Math.min(1, 0.90 + 0.10 * (1 - Math.pow(1 - (u - 0.72) / 0.28, 2.2)));
+
+      const speedFracOfSync = speedFactor * (1 - sn);
+
+      // Exact Kloss induction motor steady characteristic + decaying switching air-gap ripple
+      const klossTorque = evalInductionTorqueMul(speedFracOfSync, sn, 2.55);
+      const airGapRipple = Math.exp(-5.0 * u) * Math.sin(u * Math.PI * 10) * 0.42;
+      const settleBlend = u > 0.82 ? (u - 0.82) / 0.18 : 0;
+      const torqueMultiplier = Math.max(
+        0.92,
+        (klossTorque + airGapRipple) * (1 - settleBlend) + 1.0 * settleBlend
+      );
+      if (torqueMultiplier > peakTorqueMul) peakTorqueMul = torqueMultiplier;
+
+      // High locked-rotor inrush (~6.2× I_n) decaying smoothly along rotor acceleration
+      const currentMultiplier = Math.max(1, 1 + 5.2 * Math.pow(1 - speedFactor, 1.45));
+
+      // Real power factor dips heavily at locked rotor (~0.30 lagging) and recovers to rated cosφ
+      const pfLive = lockedRotorPf + (ratedPf - lockedRotorPf) * Math.pow(speedFactor, 1.8);
+
+      const liveUtil = res.peakUtilizationPct * (torqueMultiplier / ks);
+      if (liveUtil > 100 && !trippedFault) {
+        trippedFault = true;
+        sfx.playFaultAlarm(1);
+      }
+
+      if (u < 1) {
+        setDolTransient({
+          active: true,
+          progress: u,
+          speedFactor,
+          torqueMultiplier,
+          currentMultiplier,
+          pfLive,
+        });
+        dolRafRef.current = requestAnimationFrame(tick);
+      } else {
+        dolRafRef.current = null;
+        setDolTransient(null);
+        showToast(
+          `DOL settled · Peak ${peakTorqueMul.toFixed(2)}× Tnom (${(baseTorqueNm * peakTorqueMul).toFixed(0)} N·m) · ${
+            trippedFault ? 'TRANSIENT OVERLOAD' : 'SAFE'
+          }`
+        );
+      }
+    };
+
+    dolRafRef.current = requestAnimationFrame(tick);
+  };
+
+  // Live transient display metrics (falls back identically to steady-state when idle)
+  const dolTorqueFactor = dolTransient?.active ? dolTransient.torqueMultiplier : 1;
+  const dolStressScale = dolTransient?.active
+    ? dolTorqueFactor / Math.max(1, state.motor.serviceFactor)
+    : 1;
+  const liveTorqueDisplayNm = dolTransient?.active
+    ? res.torqueNomNm * dolTorqueFactor
+    : res.torqueDesignNm;
+  const liveUtilPct = res.peakUtilizationPct * dolStressScale;
+  const liveMinSF = res.minSF / Math.max(0.01, dolStressScale);
+  const liveTwistDegPerM = res.twistDegPerM * dolStressScale;
+  const liveTwistDeg = res.twistDeg * dolStressScale;
+  const liveSpeedRpm = dolTransient?.active ? res.speedRpm * dolTransient.speedFactor : res.speedRpm;
+  const liveOmegaRadS = (2 * Math.PI * liveSpeedRpm) / 60;
+  const liveStatus = !motorActive
+    ? res.overallStatus
+    : dolTransient?.active
+      ? liveUtilPct > 100
+        ? 'FAULT'
+        : liveUtilPct > 75
+          ? 'WARN'
+          : 'SAFE'
+      : res.overallStatus;
+  const blueprintRes = useMemo(
+    () =>
+      dolTransient?.active
+        ? {
+            ...res,
+            speedRpm: Math.max(40, liveSpeedRpm),
+            overallStatus: liveStatus,
+          }
+        : res,
+    [dolTransient, res, liveSpeedRpm, liveStatus]
+  );
 
   const torqueGaugeMax = Math.max(200, Math.ceil((res.torqueDesignNm * 1.55) / 50) * 50);
   const sfGaugeMax = Math.max(5, Math.ceil(Math.max(res.minSF, state.motor.targetSF * 2)));
@@ -356,12 +611,61 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Chrome-Bezel Faceted Jewel Pilot Lamps */}
-                <div className="flex items-center gap-2.5 sm:gap-3.5 px-3 py-2 rounded-[3px] bg-[#131618] border border-[#3a4044] shadow-inner mr-1">
-                  <StatusLed label="PWR" symbol="●" active={powered} tone="amber" />
-                  <StatusLed label="SAFE" symbol="●" active={powered && res.overallStatus === 'SAFE'} tone="safe" />
-                  <StatusLed label="WARN" symbol="▲" active={powered && res.overallStatus === 'WARN'} tone="warn" />
-                  <StatusLed label="FAULT" symbol="✖" active={powered && res.overallStatus === 'FAULT'} tone="fault" />
+                {/* Cabinet Header Controls: Close Door + Audio Console Trigger + Faceted Jewel Pilot Lamps */}
+                <div className="flex flex-wrap items-center gap-2.5 mr-1">
+                  <button
+                    type="button"
+                    onClick={handleCloseDoor}
+                    title="Swing steel enclosure door shut"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-[3px] border font-mono text-[10px] font-bold tracking-wider transition-colors cursor-pointer whitespace-nowrap bg-[#131618] border-[#495156] text-[#ded9c8] hover:border-[#d4a64a] hover:text-[#f3dc97]"
+                  >
+                    <DoorClosed className="w-3.5 h-3.5 text-[#c5a86a]" />
+                    <span>CLOSE DOOR</span>
+                  </button>
+
+                  <div className="relative" ref={audioMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfx.playLatchLock();
+                        setAudioOpen((o) => !o);
+                        setExportOpen(false);
+                        setSaveOpen(false);
+                      }}
+                      aria-expanded={audioOpen}
+                      aria-haspopup="dialog"
+                      title="Audio Console — tune motor hum, relay resonance & siren pitch"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-[3px] border font-mono text-[10px] font-bold tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
+                        audioOpen
+                          ? 'bg-[#2a2518] border-[#d4a64a] text-[#f3dc97] shadow-[0_0_12px_rgba(212,166,74,0.28)]'
+                          : 'bg-[#131618] border-[#495156] text-[#ded9c8] hover:border-[#d4a64a] hover:text-[#f3dc97]'
+                      }`}
+                    >
+                      <Volume2 className="w-3.5 h-3.5 text-[#d4a64a]" />
+                      <span>AUDIO</span>
+                      <span className="text-[9px] text-[#5cf2b9] tabular-nums">
+                        {Math.round(audioSettings.masterVolume * 100)}%
+                      </span>
+                    </button>
+                    {audioOpen && (
+                      <AudioSettingsOverlay
+                        settings={audioSettings}
+                        motorFreqHz={state.motor.frequencyHz}
+                        onChange={handleAudioSettingsChange}
+                        onClose={() => {
+                          sfx.playLatchLock();
+                          setAudioOpen(false);
+                        }}
+                      />
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2.5 sm:gap-3.5 px-3 py-2 rounded-[3px] bg-[#131618] border border-[#3a4044] shadow-inner">
+                    <StatusLed label="PWR" symbol="●" active={powered} tone="amber" />
+                    <StatusLed label="SAFE" symbol="●" active={powered && liveStatus === 'SAFE'} tone="safe" />
+                    <StatusLed label="WARN" symbol="▲" active={powered && liveStatus === 'WARN'} tone="warn" />
+                    <StatusLed label="FAULT" symbol="✖" active={powered && liveStatus === 'FAULT'} tone="fault" />
+                  </div>
                 </div>
               </div>
 
@@ -373,11 +677,40 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-3">
                 <MainBreakerSwitch
                   isOn={powered}
-                  trippedFault={res.overallStatus === 'FAULT'}
+                  trippedFault={liveStatus === 'FAULT'}
                   onToggle={() => {
-                    clickSfx(true);
-                    setPowered((p) => !p);
+                    const next = !powered;
+                    sfx.playBreakerClack(next);
+                    if (!next) {
+                      stopDolTransient();
+                      setRunning(false);
+                    }
+                    setPowered(next);
                   }}
+                />
+
+                <StartStopStation
+                  powered={powered}
+                  running={running}
+                  dolActive={dolActive}
+                  onStart={() => {
+                    if (!powered) return;
+                    stopDolTransient();
+                    sfx.playContactorStart(state.motor.frequencyHz);
+                    if (res.overallStatus === 'FAULT') {
+                      setTimeout(() => sfx.playFaultAlarm(), 260);
+                    }
+                    setRunning(true);
+                    showToast('Motor contactor KM1 energized — drive running');
+                  }}
+                  onStop={() => {
+                    if (!powered) return;
+                    stopDolTransient();
+                    sfx.playContactorStop(state.motor.frequencyHz);
+                    setRunning(false);
+                    showToast('Motor stopped — contactor KM1 dropped out');
+                  }}
+                  onDolInject={handleDolInject}
                 />
 
                 <div className="h-10 w-[1px] bg-[#3f464b] hidden sm:block" />
@@ -399,17 +732,6 @@ export default function App() {
                     ))}
                   </select>
                 </label>
-
-                <ChromeToggleSwitch
-                  label="Relay SFX"
-                  checked={soundEnabled}
-                  onLabel="ON"
-                  offLabel="MUTE"
-                  onChange={(next) => {
-                    setSoundEnabled(next);
-                    if (next) playRelayClick(false);
-                  }}
-                />
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -418,9 +740,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      clickSfx(false);
+                      sfx.playLatchLock();
                       setSaveOpen((o) => !o);
                       setExportOpen(false);
+                      setAudioOpen(false);
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono rounded-[2px] bg-[#161a1d] border border-[#495156] text-[#ece6d5] hover:border-[#d4a64a] transition-colors cursor-pointer whitespace-nowrap"
                   >
@@ -468,9 +791,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      clickSfx(false);
+                      sfx.playLatchLock();
                       setExportOpen((o) => !o);
                       setSaveOpen(false);
+                      setAudioOpen(false);
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono rounded-[2px] bg-[#161a1d] border border-[#495156] text-[#f3dc97] hover:border-[#d4a64a] transition-colors cursor-pointer whitespace-nowrap"
                   >
@@ -542,7 +866,7 @@ export default function App() {
 
             {/* Overload Fault Interlock Strip */}
             {powered && res.overallStatus === 'FAULT' && (
-              <div className="mb-3 hazard-stripe p-[2px] rounded-[3px]">
+              <div className="mb-3 hazard-stripe hazard-stripe-active p-[2px] rounded-[3px]">
                 <div className="px-3.5 py-2 rounded-[1px] bg-[#2a0c0c] flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-red-100 text-xs font-mono">
                     <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
@@ -553,10 +877,7 @@ export default function App() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      clickSfx(true);
-                      handleApplyRecommended();
-                    }}
+                    onClick={handleApplyRecommended}
                     className="px-2.5 py-1 text-[11px] font-mono font-bold rounded-[2px] bg-red-600 text-white hover:bg-red-500 cursor-pointer whitespace-nowrap"
                   >
                     Auto-Size to Safe Spec
@@ -578,105 +899,159 @@ export default function App() {
                 onMaterialsChange={handleMaterialsChange}
                 onApplyRecommended={handleApplyRecommended}
                 onUndoGeometry={handleUndoGeometry}
-                onSwitchClick={() => clickSfx(false)}
               />
 
               <main className="flex flex-col gap-3 min-w-0">
                 {/* Vintage Cream-Face Weston Analog Panel Meters */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <AnalogDialGauge
-                    label="DESIGN TORQUE (Ks·Tnom)"
-                    value={res.torqueDesignNm}
+                    label={dolActive ? 'DOL SURGE TORQUE' : 'DESIGN TORQUE (Ks·Tnom)'}
+                    value={motorActive ? Math.min(liveTorqueDisplayNm, torqueGaugeMax) : 0}
                     min={0}
                     max={torqueGaugeMax}
                     unit="N·m"
                     powered={powered}
-                    warnZoneStart={Math.min(0.85, ((res.maxAllowableTorqueNm * state.motor.serviceFactor) / torqueGaugeMax) * 0.85)}
-                    dangerZoneStart={Math.min(0.96, (res.maxAllowableTorqueNm * state.motor.serviceFactor) / torqueGaugeMax)}
-                    formatVal={(v) => v.toFixed(1)}
-                    status={res.overallStatus}
+                    fastResponse={dolActive}
+                    warnZoneStart={Math.min(0.85, (res.maxAllowableTorqueNm / torqueGaugeMax) * 0.85)}
+                    dangerZoneStart={Math.min(0.96, res.maxAllowableTorqueNm / torqueGaugeMax)}
+                    formatVal={() => (motorActive ? liveTorqueDisplayNm.toFixed(1) : '0.0')}
+                    status={motorActive ? liveStatus : undefined}
                   />
                   <AnalogDialGauge
                     label="MIN SAFETY FACTOR"
-                    value={Math.min(res.minSF, sfGaugeMax)}
+                    value={motorActive ? Math.min(liveMinSF, sfGaugeMax) : 0}
                     min={0}
                     max={sfGaugeMax}
                     unit={`target ${state.motor.targetSF.toFixed(1)}`}
                     powered={powered}
+                    fastResponse={dolActive}
                     invertedZones
                     dangerZoneStart={1.2 / sfGaugeMax}
                     warnZoneStart={state.motor.targetSF / sfGaugeMax}
-                    formatVal={() => (res.minSF > 99 ? '>99' : res.minSF.toFixed(2))}
-                    status={res.overallStatus}
+                    formatVal={() => (!motorActive ? 'STOP' : liveMinSF > 99 ? '>99' : liveMinSF.toFixed(2))}
+                    status={motorActive ? liveStatus : undefined}
                   />
                   <AnalogDialGauge
                     label="PEAK UTILIZATION"
-                    value={Math.min(res.peakUtilizationPct, 160)}
+                    value={motorActive ? Math.min(liveUtilPct, 160) : 0}
                     min={0}
                     max={160}
                     unit="% of allow."
                     powered={powered}
+                    fastResponse={dolActive}
                     warnZoneStart={75 / 160}
                     dangerZoneStart={100 / 160}
-                    formatVal={() => `${res.peakUtilizationPct.toFixed(0)}%`}
-                    status={res.governingCheck.status}
+                    formatVal={() => (motorActive ? `${liveUtilPct.toFixed(0)}%` : '0%')}
+                    status={motorActive ? liveStatus : undefined}
                   />
                 </div>
 
                 {/* Recessed Green-Phosphor VFD Digital Strip */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2.5">
                   <LcdReadout
-                    label="SHAFT POWER P_OUT"
-                    value={res.powerOutKw.toFixed(2)}
-                    unit="kW"
-                    subtext={`Pin ${res.powerInKw.toFixed(2)} kW · η ${state.motor.efficiencyPct}%`}
+                    label={dolActive ? 'DOL INRUSH CURRENT' : 'SHAFT POWER P_OUT'}
+                    value={
+                      motorActive
+                        ? dolActive
+                          ? `${dolTransient!.currentMultiplier.toFixed(1)}×`
+                          : res.powerOutKw.toFixed(2)
+                        : '0.00'
+                    }
+                    unit={dolActive ? 'I_n' : 'kW'}
+                    subtext={
+                      !motorActive
+                        ? 'DRIVE STOPPED'
+                        : dolActive
+                          ? `Surge ${(ratedCurrentA * dolTransient!.currentMultiplier).toFixed(0)} A`
+                          : `Pin ${res.powerInKw.toFixed(2)} kW · η ${state.motor.efficiencyPct}%`
+                    }
                     powered={powered}
+                    status={dolActive ? 'WARN' : undefined}
                   />
                   <LcdReadout
                     label="SHAFT SPEED N"
-                    value={res.speedRpm.toFixed(0)}
+                    value={motorActive ? liveSpeedRpm.toFixed(0) : '0'}
                     unit="rpm"
-                    subtext={`ω ${res.omegaRadS.toFixed(1)} rad/s`}
+                    subtext={
+                      !motorActive
+                        ? 'PRESS START (I)'
+                        : dolActive
+                          ? `Accel ${(dolTransient!.speedFactor * 100).toFixed(0)}% · ω ${liveOmegaRadS.toFixed(1)}`
+                          : `ω ${res.omegaRadS.toFixed(1)} rad/s`
+                    }
                     powered={powered}
                   />
                   <LcdReadout
-                    label="NOMINAL TORQUE"
-                    value={res.torqueNomNm.toFixed(1)}
+                    label={dolActive ? 'SURGE TORQUE T' : 'NOMINAL TORQUE'}
+                    value={
+                      motorActive
+                        ? (dolActive ? liveTorqueDisplayNm : res.torqueNomNm).toFixed(1)
+                        : '0.0'
+                    }
                     unit="N·m"
-                    subtext={`Ks=${state.motor.serviceFactor.toFixed(2)} → Td=${res.torqueDesignNm.toFixed(1)}`}
+                    subtext={
+                      dolActive
+                        ? `DOL ${dolTorqueFactor.toFixed(2)}× Tnom`
+                        : `Ks=${state.motor.serviceFactor.toFixed(2)} → Td=${(motorActive ? res.torqueDesignNm : 0).toFixed(1)}`
+                    }
                     powered={powered}
+                    status={dolActive ? liveStatus : undefined}
                   />
                   <LcdReadout
                     label="TWIST ANGLE θ"
-                    value={res.twistDegPerM.toFixed(2)}
+                    value={motorActive ? liveTwistDegPerM.toFixed(2) : '0.00'}
                     unit="°/m"
-                    subtext={`Total ${res.twistDeg.toFixed(3)}° / ${state.geometry.shaftSpanMm}mm`}
+                    subtext={`Total ${(motorActive ? liveTwistDeg : 0).toFixed(3)}° / ${state.geometry.shaftSpanMm}mm`}
                     powered={powered}
                   />
                   <LcdReadout
                     label="GOVERNING CHECK"
                     value={res.governingCheck.component}
-                    subtext={`${res.governingCheck.mode} · ${res.overallStatus}`}
+                    subtext={`${res.governingCheck.mode} · ${liveStatus}`}
                     powered={powered}
-                    status={res.overallStatus}
+                    status={liveStatus}
                   />
                 </div>
 
-                {/* Dual Live SVG Blueprints */}
+                {/* Dual Live CRT Blueprint Monitors */}
                 <div className="grid grid-cols-1 xl:grid-cols-[1.58fr_1fr] gap-3">
-                  <div className="panel-plate rounded-[3px] p-2">
-                    <CouplingCrossSectionSvg
-                      geometry={state.geometry}
-                      res={res}
-                      powered={powered}
-                    />
+                  <div className="crt-bezel rounded-[6px] p-1.5 flex flex-col gap-1">
+                    <div className="flex items-center justify-between px-2 py-0.5 font-mono text-[9px] tracking-[0.14em] text-[#8f9b93] border-b border-[#252c2b]">
+                      <span>CAD-400 · SECTION A-A CRT</span>
+                      <span className={dolActive ? 'text-amber-300' : motorActive ? 'text-[#5cf2b9]' : powered ? 'text-[#f59e0b]' : 'text-[#56605a]'}>
+                        {dolActive ? '⚡ DOL' : motorActive ? '● LIVE' : powered ? '▲ HOLD' : '○ OFF'}
+                      </span>
+                    </div>
+                    <div
+                      key={powered ? 'sec-crt-on' : 'sec-crt-off'}
+                      className={`crt-screen-overlay rounded-[5px] bg-[#040d0a] ${powered ? 'crt-screen-active' : ''}`}
+                    >
+                      {motorActive && <div className="crt-refresh-bar" aria-hidden="true" />}
+                      <CouplingCrossSectionSvg
+                        geometry={state.geometry}
+                        res={blueprintRes}
+                        powered={motorActive}
+                      />
+                    </div>
                   </div>
-                  <div className="panel-plate rounded-[3px] p-2">
-                    <CouplingEndViewSvg
-                      geometry={state.geometry}
-                      res={res}
-                      powered={powered}
-                    />
+                  <div className="crt-bezel rounded-[6px] p-1.5 flex flex-col gap-1">
+                    <div className="flex items-center justify-between px-2 py-0.5 font-mono text-[9px] tracking-[0.14em] text-[#8f9b93] border-b border-[#252c2b]">
+                      <span>CAD-400 · END VIEW CRT</span>
+                      <span className={dolActive ? 'text-amber-300' : motorActive ? 'text-[#5cf2b9]' : powered ? 'text-[#f59e0b]' : 'text-[#56605a]'}>
+                        {dolActive ? '⚡ DOL' : motorActive ? '● LIVE' : powered ? '▲ HOLD' : '○ OFF'}
+                      </span>
+                    </div>
+                    <div
+                      key={powered ? 'end-crt-on' : 'end-crt-off'}
+                      className={`crt-screen-overlay rounded-[5px] bg-[#040d0a] ${powered ? 'crt-screen-active' : ''}`}
+                    >
+                      {motorActive && <div className="crt-refresh-bar" aria-hidden="true" />}
+                      <CouplingEndViewSvg
+                        geometry={state.geometry}
+                        res={blueprintRes}
+                        powered={motorActive}
+                      />
+                    </div>
                   </div>
                 </div>
               </main>
@@ -687,14 +1062,35 @@ export default function App() {
               <DiagnosticDrawer
                 activeTab={activeTab}
                 onTabChange={(t) => {
-                  clickSfx(false);
+                  sfx.playTabSelect();
                   setActiveTab(t);
                 }}
                 motor={state.motor}
+                geometry={state.geometry}
+                materials={state.materials}
                 res={res}
                 powered={powered}
+                running={running}
+                dolTransient={dolTransient}
                 savedRuns={savedRuns}
                 metadata={state.metadata}
+                metrology={metrology}
+                onMetrologyChange={setMetrology}
+                onApplyMeanToGeometry={(patch) => {
+                  setUndoGeometry(state.geometry);
+                  setState((prev) => ({
+                    ...prev,
+                    geometry: { ...prev.geometry, ...patch },
+                  }));
+                  showToast('Applied mean caliper measurements to active coupling model');
+                }}
+                onSelectHubMaterial={(hubId) => {
+                  setState((prev) => ({
+                    ...prev,
+                    materials: { ...prev.materials, hubId },
+                  }));
+                  showToast('Updated hub & flange material from mass verification');
+                }}
                 onApplyRecommended={handleApplyRecommended}
                 onMetadataChange={handleMetadataChange}
                 onLoadRun={handleLoadRun}
@@ -728,6 +1124,16 @@ export default function App() {
           )}
         </div>
       </div>
+
+      {/* Full-Screen 3D Closed Electrical Enclosure Door Intro */}
+      <EnclosureDoorOverlay
+        doorState={doorState}
+        course={state.metadata.course}
+        sampleId={state.metadata.sampleId}
+        groupNumber={state.metadata.groupNumber}
+        university={state.metadata.university}
+        onUnlatch={handleUnlatchDoor}
+      />
 
       {/* Clean Light-Paper Academic Print-to-PDF Report */}
       <PrintReport state={state} res={res} savedRuns={savedRuns} />

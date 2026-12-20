@@ -129,39 +129,218 @@
     0 3px 10px rgba(0, 0, 0, 0.45);
 }
 
-/* Recessed vintage green-phosphor VFD digital window */
+/* Recessed vintage green-phosphor VFD digital window with curved glass reflection */
 .lcd-screen {
+  position: relative;
+  overflow: hidden;
   background:
-    linear-gradient(180deg, rgba(92, 242, 185, 0.06) 0%, transparent 45%),
+    radial-gradient(ellipse at 50% 0%, rgba(92, 242, 185, 0.11) 0%, transparent 62%),
     repeating-linear-gradient(
       0deg,
-      rgba(0, 0, 0, 0.25) 0px,
-      rgba(0, 0, 0, 0.25) 1px,
+      rgba(0, 0, 0, 0.28) 0px,
+      rgba(0, 0, 0, 0.28) 1px,
       transparent 1px,
       transparent 3px
     ),
-    #06130f;
-  border: 2px solid #2b3432;
+    #05120e;
+  border: 2px solid #2b3834;
   box-shadow:
-    inset 0 3px 10px rgba(0, 0, 0, 0.9),
-    inset 0 0 0 1px rgba(92, 242, 185, 0.12),
+    inset 0 4px 12px rgba(0, 0, 0, 0.92),
+    inset 0 0 18px rgba(92, 242, 185, 0.08),
+    inset 0 0 0 1px rgba(92, 242, 185, 0.16),
     0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-.lcd-screen-off {
-  background: #0d100f;
-  border: 2px solid #252b29;
-  box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.9);
+.lcd-screen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 36%, transparent 40%);
 }
 
-/* Vintage CRT oscilloscope housing */
+.lcd-screen-off {
+  position: relative;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.18) 0px,
+      rgba(0, 0, 0, 0.18) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    #0c0f0e;
+  border: 2px solid #232927;
+  box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.92);
+}
+
+/* Premium deep curved-glass vintage CRT oscilloscope / blueprint housing */
 .crt-bezel {
-  background: linear-gradient(180deg, #16191b 0%, #0e1112 100%);
-  border: 3px solid #3c4347;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #1b1f22 0%, #0d1011 100%);
+  border: 3px solid #444c51;
   box-shadow:
-    inset 0 0 0 2px #090b0b,
-    inset 0 6px 18px rgba(0, 0, 0, 0.85),
-    0 2px 6px rgba(0, 0, 0, 0.55);
+    inset 0 0 0 2px #070909,
+    inset 0 10px 26px rgba(0, 0, 0, 0.92),
+    0 1px 0 rgba(255, 255, 255, 0.12),
+    0 4px 14px rgba(0, 0, 0, 0.65);
+}
+
+/* Subtle phosphor scanlines & curved glass corner vignette over CRT displays */
+.crt-screen-overlay {
+  position: relative;
+  overflow: hidden;
+}
+
+.crt-screen-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.16) 0px,
+      rgba(0, 0, 0, 0.16) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(ellipse at center, transparent 58%, rgba(0, 0, 0, 0.52) 100%);
+}
+
+.crt-screen-overlay::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  background: linear-gradient(132deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.01) 28%, transparent 32%);
+}
+
+.crt-screen-active {
+  animation: crtPowerOn 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes crtPowerOn {
+  0% {
+    filter: brightness(2.2) contrast(1.4);
+    transform: scaleY(0.08) scaleX(1.04);
+  }
+  42% {
+    filter: brightness(1.45) contrast(1.15);
+    transform: scaleY(1.02) scaleX(1);
+  }
+  100% {
+    filter: brightness(1) contrast(1);
+    transform: scaleY(1) scaleX(1);
+  }
+}
+
+@keyframes crtSweepBar {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.22;
+  }
+  88% {
+    opacity: 0.18;
+  }
+  100% {
+    transform: translateY(320px);
+    opacity: 0;
+  }
+}
+
+.crt-refresh-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 22px;
+  top: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(180deg, transparent 0%, rgba(92, 242, 185, 0.16) 50%, transparent 100%);
+  animation: crtSweepBar 5.5s linear infinite;
+}
+
+/* Alive pilot lamp glow & annunciator animations */
+@keyframes lampBreathe {
+  0%, 100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.14);
+  }
+}
+
+@keyframes faultStrobe {
+  0%, 100% {
+    filter: brightness(1);
+    box-shadow: 0 0 18px rgba(239, 68, 68, 0.95), 0 0 8px rgba(252, 165, 165, 0.85), inset 0 -2px 4px rgba(0, 0, 0, 0.45);
+  }
+  50% {
+    filter: brightness(1.3);
+    box-shadow: 0 0 28px rgba(239, 68, 68, 1), 0 0 12px rgba(254, 202, 202, 0.95), inset 0 -2px 4px rgba(0, 0, 0, 0.35);
+  }
+}
+
+@keyframes hazardMarch {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 28px 0;
+  }
+}
+
+@keyframes startReadyPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45), 0 2px 4px rgba(0, 0, 0, 0.75);
+  }
+  50% {
+    box-shadow: 0 0 12px 2px rgba(16, 185, 129, 0.55), 0 2px 4px rgba(0, 0, 0, 0.75);
+  }
+}
+
+@keyframes shaftSpinDash {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+
+.lamp-breathe {
+  animation: lampBreathe 3.2s ease-in-out infinite;
+}
+
+.lamp-fault-pulse {
+  animation: faultStrobe 1.15s ease-in-out infinite;
+}
+
+.start-ready-pulse {
+  animation: startReadyPulse 2s ease-in-out infinite;
+}
+
+.shaft-spin-arrow {
+  stroke-dasharray: 4 3;
+  animation: shaftSpinDash 0.8s linear infinite;
+}
+
+.lcd-power-in {
+  animation: lcdFlickerIn 280ms ease-out;
+}
+
+@keyframes lcdFlickerIn {
+  0% { opacity: 0.25; }
+  35% { opacity: 0.95; }
+  55% { opacity: 0.65; }
+  100% { opacity: 1; }
 }
 
 /* Tactile industrial hazard stripe strictly for breaker collar / overload interlock */
@@ -173,6 +352,11 @@
     #141718 7px,
     #141718 14px
   );
+  background-size: 28px 28px;
+}
+
+.hazard-stripe-active {
+  animation: hazardMarch 1.4s linear infinite;
 }
 
 /* Stamped cabinet ventilation louvers */
@@ -309,9 +493,105 @@ input[type="range"].scada-slider::-moz-range-thumb {
   }
 }
 
+/* 3D Closed Electrical Enclosure Door Intro & Opening Animation */
+.door-stage {
+  perspective: 1850px;
+  perspective-origin: 24% 50%;
+}
+
+.door-panel {
+  transform-origin: left center;
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  transition: transform 960ms cubic-bezier(0.22, 0.78, 0.22, 1), opacity 380ms ease;
+}
+
+.door-panel-closed,
+.door-panel-unlatching {
+  transform: rotateY(0deg);
+}
+
+.door-panel-opening {
+  transform: rotateY(-108deg);
+}
+
+@keyframes doorSwingShut {
+  from {
+    transform: rotateY(-108deg);
+  }
+  to {
+    transform: rotateY(0deg);
+  }
+}
+
+@keyframes doorFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.door-panel-closing {
+  animation: doorSwingShut 680ms cubic-bezier(0.32, 0, 0.2, 1) forwards;
+}
+
+.door-backdrop {
+  transition: opacity 720ms ease;
+}
+
+.door-backdrop-closing {
+  animation: doorFadeIn 520ms ease forwards;
+}
+
+.door-hinge-knuckle {
+  background: linear-gradient(90deg, #121517 0%, #5c656a 36%, #99a3a8 52%, #3a4145 78%, #161a1c 100%);
+  border: 1px solid #0b0d0e;
+  box-shadow: 2px 3px 6px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.door-recess-frame {
+  border: 1.5px solid #0c0e0f;
+  box-shadow:
+    inset 0 2px 10px rgba(0, 0, 0, 0.65),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+  background:
+    radial-gradient(circle at 18% 12%, rgba(255, 255, 255, 0.03) 0%, transparent 45%),
+    linear-gradient(165deg, rgba(255, 255, 255, 0.02) 0%, rgba(0, 0, 0, 0.22) 100%);
+}
+
+@keyframes latchHintPulse {
+  0%, 100% {
+    opacity: 0.75;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.latch-hint-pulse {
+  animation: latchHintPulse 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  * {
+  .door-panel {
+    transition: opacity 280ms ease !important;
+  }
+  .door-panel-opening {
+    transform: rotateY(0deg) !important;
+    opacity: 0 !important;
+  }
+  .door-panel-closing {
+    animation: doorFadeIn 220ms ease forwards !important;
+  }
+  *,
+  *::before,
+  *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

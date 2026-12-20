@@ -116,7 +116,9 @@ export function StatusLed({
     <div className="flex flex-col items-center gap-1.5 select-none min-w-[54px]">
       <div className="pilot-chrome w-8 h-8 rounded-full p-[3px] flex items-center justify-center">
         <div
-          className="w-full h-full rounded-full border border-black/80 relative overflow-hidden transition-all duration-200"
+          className={`w-full h-full rounded-full border border-black/80 relative overflow-hidden transition-all duration-200 ${
+            active ? (tone === 'fault' ? 'lamp-fault-pulse' : 'lamp-breathe') : ''
+          }`}
           style={{
             background: active ? palette.on : palette.off,
             boxShadow: active
@@ -222,6 +224,182 @@ export function MainBreakerSwitch({
         </span>
       </div>
     </button>
+  );
+}
+
+/** Authentic oil-tight chrome-bezel industrial START / STOP / DOL INJECT motor contactor station */
+export function StartStopStation({
+  powered,
+  running,
+  dolActive = false,
+  onStart,
+  onStop,
+  onDolInject,
+}: {
+  powered: boolean;
+  running: boolean;
+  dolActive?: boolean;
+  onStart: () => void;
+  onStop: () => void;
+  onDolInject?: () => void;
+}) {
+  const isLatched = powered && running;
+
+  return (
+    <div
+      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-[3px] bg-[#161a1c] border border-[#495156] shrink-0"
+      style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08), 0 2px 6px rgba(0,0,0,0.6)' }}
+    >
+      <div className="flex items-center gap-2">
+        {/* Green Illuminated START Pushbutton (I) */}
+        <button
+          type="button"
+          onClick={onStart}
+          disabled={!powered}
+          aria-pressed={isLatched}
+          aria-label="Start motor drive"
+          title={powered ? 'Start motor drive (energize contactor)' : 'Energize Main Breaker first'}
+          className={`flex flex-col items-center gap-0.5 cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-[2px] ${
+            !isLatched && powered ? 'hover:brightness-110' : ''
+          }`}
+        >
+          <span
+            className={`pilot-chrome w-9 h-9 rounded-full p-[3px] flex items-center justify-center ${
+              !isLatched && powered ? 'start-ready-pulse' : ''
+            }`}
+            style={
+              isLatched
+                ? { boxShadow: '0 0 12px rgba(16,185,129,0.75), 0 2px 4px rgba(0,0,0,0.8)' }
+                : undefined
+            }
+          >
+            <span
+              className="w-full h-full rounded-full border border-black/80 flex items-center justify-center font-mono text-[10px] font-extrabold transition-all duration-150"
+              style={{
+                background: isLatched
+                  ? 'radial-gradient(circle at 38% 35%, #a7f3d0 0%, #10b981 52%, #065f46 100%)'
+                  : 'radial-gradient(circle at 35% 30%, #34d399 0%, #059669 58%, #064e3b 100%)',
+                color: isLatched ? '#022c22' : '#d1fae5',
+                transform: isLatched ? 'scale(0.93)' : 'scale(1)',
+                boxShadow: isLatched
+                  ? 'inset 0 2px 4px rgba(0,0,0,0.45)'
+                  : 'inset 0 1px 2px rgba(255,255,255,0.4), 0 2px 3px rgba(0,0,0,0.7)',
+              }}
+            >
+              I
+            </span>
+          </span>
+          <span className="font-mono text-[8.5px] font-bold tracking-wider text-emerald-400">
+            START
+          </span>
+        </button>
+
+        {/* Red Recessed STOP Pushbutton (0) */}
+        <button
+          type="button"
+          onClick={onStop}
+          disabled={!powered}
+          aria-pressed={powered && !running}
+          aria-label="Stop motor drive"
+          title={powered ? 'Stop motor drive (drop out contactor)' : 'Cabinet isolated'}
+          className="flex flex-col items-center gap-0.5 cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 rounded-[2px]"
+        >
+          <span className="pilot-chrome w-9 h-9 rounded-full p-[3px] flex items-center justify-center">
+            <span
+              className="w-full h-full rounded-full border border-black/80 flex items-center justify-center font-mono text-[10px] font-extrabold transition-all duration-150"
+              style={{
+                background:
+                  powered && !running
+                    ? 'radial-gradient(circle at 38% 35%, #fecaca 0%, #dc2626 55%, #7f1d1d 100%)'
+                    : 'radial-gradient(circle at 35% 30%, #f87171 0%, #b91c1c 58%, #7f1d1d 100%)',
+                color: '#fee2e2',
+                transform: powered && !running ? 'scale(0.93)' : 'scale(1)',
+                boxShadow:
+                  powered && !running
+                    ? 'inset 0 2px 4px rgba(0,0,0,0.5)'
+                    : 'inset 0 1px 2px rgba(255,255,255,0.35), 0 2px 3px rgba(0,0,0,0.7)',
+              }}
+            >
+              0
+            </span>
+          </span>
+          <span className="font-mono text-[8.5px] font-bold tracking-wider text-red-400">
+            STOP
+          </span>
+        </button>
+
+        {/* Amber Direct-On-Line (DOL) Start Inject Pushbutton */}
+        {onDolInject && (
+          <button
+            type="button"
+            onClick={onDolInject}
+            disabled={!powered || dolActive}
+            aria-pressed={dolActive}
+            aria-label="Inject Direct-On-Line start surge"
+            title={
+              !powered
+                ? 'Energize Main Breaker first'
+                : dolActive
+                  ? 'DOL start transient in progress'
+                  : 'Simulate full-voltage Direct-On-Line (DOL) start inrush & torque surge'
+            }
+            className="flex flex-col items-center gap-0.5 cursor-pointer disabled:cursor-not-allowed disabled:opacity-55 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-[2px]"
+          >
+            <span
+              className="pilot-chrome w-9 h-9 rounded-full p-[3px] flex items-center justify-center"
+              style={
+                dolActive
+                  ? { boxShadow: '0 0 16px rgba(245,158,11,0.92), 0 0 6px rgba(254,240,138,0.85)' }
+                  : undefined
+              }
+            >
+              <span
+                className={`w-full h-full rounded-full border border-black/80 flex items-center justify-center font-mono text-[12px] font-extrabold transition-all duration-150 ${
+                  dolActive ? 'lamp-breathe' : ''
+                }`}
+                style={{
+                  background: dolActive
+                    ? 'radial-gradient(circle at 38% 35%, #fef3c7 0%, #f59e0b 52%, #92400e 100%)'
+                    : 'radial-gradient(circle at 35% 30%, #fbbf24 0%, #b45309 58%, #78350f 100%)',
+                  color: dolActive ? '#291502' : '#fef3c7',
+                  transform: dolActive ? 'scale(0.93)' : 'scale(1)',
+                  boxShadow: dolActive
+                    ? 'inset 0 2px 4px rgba(0,0,0,0.45)'
+                    : 'inset 0 1px 2px rgba(255,255,255,0.4), 0 2px 3px rgba(0,0,0,0.7)',
+                }}
+              >
+                ⚡
+              </span>
+            </span>
+            <span className="font-mono text-[8.5px] font-bold tracking-wider text-amber-300 whitespace-nowrap">
+              {dolActive ? 'DOL...' : 'INJECT'}
+            </span>
+          </button>
+        )}
+      </div>
+
+      <div className="hidden sm:flex flex-col items-start leading-tight text-left min-w-[82px]">
+        <span className="dymo-label px-1.5 py-0.5 rounded-[1px] font-mono text-[8.5px] text-[#d9d2bc] whitespace-nowrap mb-1">
+          MOTOR CTRL
+        </span>
+        <span
+          className={`font-mono text-[10.5px] font-bold whitespace-nowrap ${
+            !powered
+              ? 'text-slate-500'
+              : dolActive
+                ? 'text-amber-300'
+                : isLatched
+                  ? 'text-emerald-400'
+                  : 'text-amber-300'
+          }`}
+        >
+          {!powered ? 'LOCKED OUT' : dolActive ? 'DOL SURGE' : isLatched ? 'RUN · LATCH' : 'STANDBY'}
+        </span>
+        <span className="font-mono text-[8.5px] text-slate-400 mt-0.5">
+          {!powered ? 'Breaker open' : dolActive ? '6× I_inrush' : isLatched ? 'Contactor KM1' : 'Press START'}
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -375,7 +553,7 @@ export function LcdReadout({
   return (
     <div
       className={`rounded-[3px] px-3 py-2 flex flex-col justify-between min-w-0 transition-colors duration-200 ${
-        powered ? 'lcd-screen' : 'lcd-screen-off'
+        powered ? 'lcd-screen lcd-power-in' : 'lcd-screen-off'
       }`}
     >
       <div className="flex items-center justify-between gap-2">
@@ -432,6 +610,7 @@ export function AnalogDialGauge({
   invertedZones = false,
   formatVal = (v: number) => v.toFixed(1),
   status,
+  fastResponse = false,
 }: {
   label: string;
   value: number;
@@ -444,6 +623,7 @@ export function AnalogDialGauge({
   invertedZones?: boolean;
   formatVal?: (v: number) => string;
   status?: StatusLevel;
+  fastResponse?: boolean;
 }) {
   const faceGradId = React.useId();
   const cx = 100;
@@ -624,7 +804,9 @@ export function AnalogDialGauge({
           style={{
             transform: `rotate(${needleAngle + 90}deg)`,
             transformOrigin: `${cx}px ${cy}px`,
-            transition: 'transform 380ms cubic-bezier(0.22, 1, 0.36, 1)',
+            transition: fastResponse
+              ? 'transform 45ms linear'
+              : 'transform 560ms cubic-bezier(0.34, 1.32, 0.45, 1)',
           }}
         >
           <polygon

@@ -2,6 +2,14 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { AppState, SavedRun } from '../engineering/data';
 import type { AnalysisResult } from '../engineering/solver';
+import {
+  METROLOGY_DIMS,
+  computeBoltClampingAndSlip,
+  computeIsoShaftHubFit,
+  computeTrialStats,
+  evaluateHalfMassMatch,
+  type MetrologyState,
+} from '../engineering/reverseEng';
 
 /** Convert Unicode math/Greek symbols into clean WinAnsi-safe text for jsPDF Helvetica */
 function pdfText(raw: string | number): string {
@@ -96,7 +104,8 @@ function getLastTableY(doc: jsPDF, fallbackY: number): number {
 export async function exportCouplingPdf(
   state: AppState,
   res: AnalysisResult,
-  savedRuns: SavedRun[]
+  savedRuns: SavedRun[],
+  metrology?: MetrologyState
 ): Promise<string> {
   const { metadata, motor, geometry } = state;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -399,6 +408,90 @@ export async function exportCouplingPdf(
         r.summary.status,
       ]),
     });
+    y = getLastTableY(doc, y) + 6;
+  }
+
+  // --- 7. Reverse-Engineering Metrology, ISO Fits & Material Verification ---
+  if (metrology) {
+    drawSectionHeading('7. Metrology Log, ISO 286-1 Fits & Physical Verification');
+
+    const trialRows = METROLOGY_DIMS.map((meta) => {
+      const entry = metrology.trials[meta.key];
+      const st = computeTrialStats(entry);
+      return [
+        `${meta.symbol} (${pdfText(meta.label)})`,
+        entry.instrument,
+        entry.t1 || '-',
+        entry.t2 || '-',
+        entry.t3 || '-',
+        st.mean !== null ? st.mean.toFixed(meta.isIntegerIso ? 1 : 2) : '-',
+        st.uncertainty !== null ? `+/-${st.uncertainty.toFixed(3)}` : '-',
+        st.status === 'EMPTY' ? '-' : st.status,
+      ];
+    });
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      theme: 'grid',
+      styles: { font: 'courier', fontSize: 6.7, cellPadding: 1.3, textColor: [15, 23, 42], lineColor: [203, 213, 225], lineWidth: 0.2 },
+      headStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+      columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' } },
+      head: [['Dimension', 'Instr.', '0 deg', '120 deg', '240 deg', 'Mean (mm)', 'Uncert.', 'Check']],
+      body: trialRows,
+    });
+    y = getLastTableY(doc, y) + 4;
+
+    const fit = computeIsoShaftHubFit(geometry.d, metrology.shaftHubFitId);
+    const slip = computeBoltClampingAndSlip(
+      geometry,
+      state.materials,
+      res.torqueDesignNm,
+      0.2,
+      metrology.frictionMu
+    );
+    const halfCadKg = res.bom[0]?.unitMassKg ?? 0;
+    const measuredKg = metrology.measuredHalfMassKg.trim() ? Number(metrology.measuredHalfMassKg) : null;
+    const massCheck = evaluateHalfMassMatch(
+      measuredKg !== null && Number.isFinite(measuredKg) ? measuredKg : null,
+      halfCadKg,
+      state.materials.hubId,
+      metrology.magnetResponse
+    );
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      theme: 'grid',
+      styles: { font: 'courier', fontSize: 7.0, cellPadding: 1.4, textColor: [15, 23, 42], lineColor: [203, 213, 225], lineWidth: 0.2 },
+      headStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+      head: [['Verification Item', 'Specification / Measured', 'Computed Result / Verdict']],
+      body: [
+        [
+          'ISO 286-1 Shaft-Hub Fit',
+          pdfText(`${fit.fitId} (${fit.bandLabel}) | Key ${metrology.keyFitId} | Ra ${metrology.surfaceRaUm} um`),
+          pdfText(`${fit.classification} Fit (${fit.minClearanceUm >= 0 ? '+' : ''}${fit.minClearanceUm} to ${fit.maxClearanceUm >= 0 ? '+' : ''}${fit.maxClearanceUm} um)`),
+        ],
+        [
+          'Coupling Half Mass Check',
+          pdfText(`Weighed: ${measuredKg !== null ? `${measuredKg.toFixed(3)} kg` : 'N/A'} | CAD: ${halfCadKg.toFixed(3)} kg | Magnet: ${metrology.magnetResponse}`),
+          pdfText(
+            massCheck.status === 'EMPTY'
+              ? 'Not recorded'
+              : `${massCheck.status} (delta ${massCheck.deltaPct! >= 0 ? '+' : ''}${massCheck.deltaPct!.toFixed(1)}%)`
+          ),
+        ],
+        [
+          'Bolt Preload & Friction Slip',
+          pdfText(`${slip.nBolts}xM${slip.boltDiaMm} Cl ${slip.boltClassId} | K=0.20, mu=${metrology.frictionMu.toFixed(2)} | Tf=${slip.targetTorqueNm.toFixed(1)} N*m`),
+          pdfText(`T_fric=${slip.frictionTorqueNm.toFixed(0)} N*m vs Td=${res.torqueDesignNm.toFixed(0)} N*m | SF=${slip.slipSF.toFixed(2)}x (${slip.status})`),
+        ],
+        ...(metrology.visualNotes.trim()
+          ? [['Inspection / Spark Notes', pdfText(metrology.visualNotes), 'Recorded']]
+          : []),
+      ],
+    });
+    y = getLastTableY(doc, y) + 4;
   }
 
   // --- Consistent Page Footers ---
