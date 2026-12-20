@@ -2,14 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookmarkPlus,
-  DoorClosed,
   Download,
   FileDown,
   FileJson,
   FileSpreadsheet,
+  Flame,
   Printer,
   Upload,
-  Volume2,
+  X,
 } from 'lucide-react';
 import {
   PRESETS,
@@ -43,6 +43,7 @@ import {
 import {
   CouplingCrossSectionSvg,
   CouplingEndViewSvg,
+  type CadPartId,
 } from './components/CouplingSchematics';
 import { ControlRack } from './components/ControlRack';
 import {
@@ -51,14 +52,10 @@ import {
 } from './components/DiagnosticDrawer';
 import { PrintReport } from './components/PrintReport';
 import { exportCouplingPdf } from './utils/pdfReport';
-import { sfx, type AudioSettings } from './utils/sfxEngine';
-import { AudioSettingsOverlay } from './components/AudioSettingsOverlay';
-import {
-  EnclosureDoorOverlay,
-  type DoorState,
-} from './components/EnclosureDoorOverlay';
+import { sfx } from './utils/sfxEngine';
 import {
   METROLOGY_STORAGE_KEY,
+  computeIsoShaftHubFit,
   loadMetrologyState,
   type MetrologyState,
 } from './engineering/reverseEng';
@@ -106,22 +103,19 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<DrawerTab>('scope');
   const [exportOpen, setExportOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
-  const [audioOpen, setAudioOpen] = useState(false);
-  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => sfx.getSettings());
   const [undoGeometry, setUndoGeometry] = useState<CouplingGeometry | null>(null);
   const [runDraftLabel, setRunDraftLabel] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [dolTransient, setDolTransient] = useState<DolTransientSnapshot | null>(null);
-  const [doorState, setDoorState] = useState<DoorState>('closed');
+  const [heatmapMode, setHeatmapMode] = useState(false);
+  const [selectedPart, setSelectedPart] = useState<CadPartId>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const saveMenuRef = useRef<HTMLDivElement | null>(null);
-  const audioMenuRef = useRef<HTMLDivElement | null>(null);
   const prevStatusRef = useRef<string | null>(null);
   const lastAlertMsRef = useRef(0);
   const dolRafRef = useRef<number | null>(null);
-  const doorTimersRef = useRef<number[]>([]);
 
   const res = useMemo(
     () => solveCoupling(state.motor, state.geometry, state.materials),
@@ -155,12 +149,10 @@ export default function App() {
   const motorActive = powered && running;
   const overloaded = res.overallStatus === 'FAULT' || res.overallStatus === 'WARN';
   const dolActive = Boolean(dolTransient?.active);
-  const cabinetAudible = doorState === 'open' || doorState === 'opening';
-
-  const clearDoorTimers = () => {
-    doorTimersRef.current.forEach((id) => window.clearTimeout(id));
-    doorTimersRef.current = [];
-  };
+  const activeFit = useMemo(
+    () => computeIsoShaftHubFit(state.geometry.d, metrology.shaftHubFitId),
+    [state.geometry.d, metrology.shaftHubFitId]
+  );
 
   const stopDolTransient = () => {
     if (dolRafRef.current !== null) {
@@ -170,52 +162,11 @@ export default function App() {
     setDolTransient(null);
   };
 
-  const handleUnlatchDoor = () => {
-    if (doorState !== 'closed') return;
-    clearDoorTimers();
-    sfx.unlock();
-    sfx.playDoorLatch();
-    setDoorState('unlatching');
-
-    const t1 = window.setTimeout(() => {
-      setDoorState('opening');
-      sfx.playHingeCreak();
-    }, 220);
-
-    const t2 = window.setTimeout(() => {
-      if (powered) sfx.playDegaussZap(0.8);
-    }, 640);
-
-    const t3 = window.setTimeout(() => {
-      setDoorState('open');
-    }, 1220);
-
-    doorTimersRef.current = [t1, t2, t3];
-  };
-
-  const handleCloseDoor = () => {
-    if (doorState !== 'open') return;
-    clearDoorTimers();
-    stopDolTransient();
-    setAudioOpen(false);
-    setSaveOpen(false);
-    setExportOpen(false);
-    sfx.playDoorClose();
-    setDoorState('closing');
-
-    const t1 = window.setTimeout(() => {
-      setDoorState('closed');
-    }, 700);
-    doorTimersRef.current = [t1];
-  };
-
   // Unlock offline Web Audio SFX engine cleanly on the first user gesture
   useEffect(() => {
     const unlockOnce = () => {
       sfx.unlock();
-      if (cabinetAudible) {
-        sfx.syncMotorHum(motorActive, state.motor.frequencyHz, res.peakUtilizationPct / 100, overloaded);
-      }
+      sfx.syncMotorHum(motorActive, state.motor.frequencyHz, res.peakUtilizationPct / 100, overloaded);
     };
     window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
     window.addEventListener('keydown', unlockOnce, { once: true, passive: true });
@@ -226,20 +177,20 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Subtle load-responsive 50/60 Hz transformer & motor ambient hum (quiet while door is closed)
+  // Subtle load-responsive 50/60 Hz transformer & motor ambient hum
   useEffect(() => {
     const surgeLoad = dolActive ? 1.55 : 1.0;
     sfx.syncMotorHum(
-      cabinetAudible && motorActive,
+      motorActive,
       state.motor.frequencyHz,
       (res.peakUtilizationPct / 100) * surgeLoad,
       overloaded || dolActive
     );
-  }, [cabinetAudible, motorActive, state.motor.frequencyHz, res.peakUtilizationPct, overloaded, dolActive]);
+  }, [motorActive, state.motor.frequencyHz, res.peakUtilizationPct, overloaded, dolActive]);
 
   // Audible annunciator alert on transitions into WARN or FAULT (throttled)
   useEffect(() => {
-    if (!powered || doorState !== 'open') {
+    if (!powered) {
       prevStatusRef.current = res.overallStatus;
       return;
     }
@@ -254,24 +205,18 @@ export default function App() {
     } else if (res.overallStatus === 'WARN' && prev === 'SAFE') {
       sfx.playWarningChirp();
     }
-  }, [powered, doorState, res.overallStatus]);
+  }, [powered, res.overallStatus]);
 
   useEffect(() => {
     return () => {
-      clearDoorTimers();
       if (dolRafRef.current !== null) cancelAnimationFrame(dolRafRef.current);
       sfx.syncMotorHum(false, 50, 0, false);
     };
   }, []);
 
-  const handleAudioSettingsChange = (patch: Partial<AudioSettings>) => {
-    const updated = sfx.updateSettings(patch);
-    setAudioSettings(updated);
-  };
-
-  // Close Audio / Save / Export popovers on outside click or Escape key
+  // Close Save / Export popovers on outside click or Escape key
   useEffect(() => {
-    if (!exportOpen && !saveOpen && !audioOpen) return;
+    if (!exportOpen && !saveOpen) return;
     const onDown = (e: MouseEvent) => {
       if (exportOpen && exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
         setExportOpen(false);
@@ -279,15 +224,11 @@ export default function App() {
       if (saveOpen && saveMenuRef.current && !saveMenuRef.current.contains(e.target as Node)) {
         setSaveOpen(false);
       }
-      if (audioOpen && audioMenuRef.current && !audioMenuRef.current.contains(e.target as Node)) {
-        setAudioOpen(false);
-      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setExportOpen(false);
         setSaveOpen(false);
-        setAudioOpen(false);
       }
     };
     window.addEventListener('mousedown', onDown);
@@ -296,7 +237,7 @@ export default function App() {
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [exportOpen, saveOpen, audioOpen]);
+  }, [exportOpen, saveOpen]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -416,9 +357,9 @@ export default function App() {
   const handleExportJson = () => {
     sfx.playPrintPaper();
     const slug = (state.metadata.sampleId || 'coupling').replace(/[^a-z0-9-_]/gi, '_');
-    triggerDownload(JSON.stringify({ state, savedRuns }, null, 2), `${slug}_backup.json`, 'application/json');
+    triggerDownload(JSON.stringify({ state, savedRuns, metrology }, null, 2), `${slug}_backup.json`, 'application/json');
     setExportOpen(false);
-    showToast('Exported JSON state & saved runs');
+    showToast('Exported JSON backup (state, runs & metrology)');
   };
 
   const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -431,7 +372,14 @@ export default function App() {
         if (parsed.state?.motor && parsed.state?.geometry && parsed.state?.materials) {
           setState(parsed.state);
           if (Array.isArray(parsed.savedRuns)) setSavedRuns(parsed.savedRuns);
-          showToast('Imported JSON backup');
+          if (parsed.metrology && typeof parsed.metrology === 'object') {
+            setMetrology((prev) => ({
+              ...prev,
+              ...parsed.metrology,
+              trials: parsed.metrology.trials ? { ...prev.trials, ...parsed.metrology.trials } : prev.trials,
+            }));
+          }
+          showToast(parsed.metrology ? 'Imported JSON backup (incl. metrology)' : 'Imported JSON backup');
         } else {
           showToast('Invalid JSON format — missing coupling state');
         }
@@ -529,6 +477,89 @@ export default function App() {
     dolRafRef.current = requestAnimationFrame(tick);
   };
 
+  // Global workbench keyboard shortcuts (ignored when editing inputs)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const key = e.key.toLowerCase();
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!powered) {
+          showToast('Close Main Breaker (I · ON) first');
+          return;
+        }
+        stopDolTransient();
+        if (running) {
+          sfx.playContactorStop(state.motor.frequencyHz);
+          setRunning(false);
+          showToast('Motor stopped (Space)');
+        } else {
+          sfx.playContactorStart(state.motor.frequencyHz);
+          setRunning(true);
+          showToast('Drive running (Space)');
+        }
+      } else if (key === 'd') {
+        e.preventDefault();
+        handleDolInject();
+      } else if (key === 'h') {
+        e.preventDefault();
+        sfx.playRotaryDetent();
+        setHeatmapMode((prev) => !prev);
+      } else if (key === '1') {
+        sfx.playTabSelect();
+        setActiveTab('metrology');
+      } else if (key === '2') {
+        sfx.playTabSelect();
+        setActiveTab('scope');
+      } else if (key === '3') {
+        sfx.playTabSelect();
+        setActiveTab('torque');
+      } else if (key === '4') {
+        sfx.playTabSelect();
+        setActiveTab('equations');
+      } else if (e.key === 'Escape') {
+        setSelectedPart(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const handleSelectCadPart = (part: CadPartId) => {
+    sfx.playRotaryDetent();
+    setSelectedPart(part);
+  };
+
+  const selectedPartDetails = useMemo(() => {
+    if (!selectedPart) return null;
+    const map: Record<Exclude<CadPartId, null>, { title: string; material: string; checks: typeof res.stresses }> = {
+      shaft: { title: 'Shaft', material: `${res.shaftMat.name} (Ø${state.geometry.d} mm)`, checks: [res.shaftStress] },
+      key: {
+        title: 'DIN 6885-1 Parallel Key',
+        material: `${res.keyMat.name} (${res.activeKey.b}×${res.activeKey.h}×${state.geometry.Lk} mm)`,
+        checks: [res.keyShearStress, res.keyCrushStress],
+      },
+      hub: { title: 'Hub Barrel', material: `${res.hubMat.name} (Ø${state.geometry.dh}×${state.geometry.lh} mm)`, checks: [res.hubStress] },
+      flange: {
+        title: 'Flange Web & Bolt Bearing',
+        material: `${res.hubMat.name} (tf=${state.geometry.tf} mm)`,
+        checks: [res.flangeStress, res.boltCrushStress],
+      },
+      bolts: {
+        title: 'Coupling Bolts',
+        material: `${res.boltMat.name} (${state.geometry.n}×M${state.geometry.db} on Ø${state.geometry.Dbc})`,
+        checks: [res.boltShearStress],
+      },
+    };
+    return map[selectedPart];
+  }, [selectedPart, res, state.geometry]);
+
   // Live transient display metrics (falls back identically to steady-state when idle)
   const dolTorqueFactor = dolTransient?.active ? dolTransient.torqueMultiplier : 1;
   const dolStressScale = dolTransient?.active
@@ -611,61 +642,12 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Cabinet Header Controls: Close Door + Audio Console Trigger + Faceted Jewel Pilot Lamps */}
-                <div className="flex flex-wrap items-center gap-2.5 mr-1">
-                  <button
-                    type="button"
-                    onClick={handleCloseDoor}
-                    title="Swing steel enclosure door shut"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-[3px] border font-mono text-[10px] font-bold tracking-wider transition-colors cursor-pointer whitespace-nowrap bg-[#131618] border-[#495156] text-[#ded9c8] hover:border-[#d4a64a] hover:text-[#f3dc97]"
-                  >
-                    <DoorClosed className="w-3.5 h-3.5 text-[#c5a86a]" />
-                    <span>CLOSE DOOR</span>
-                  </button>
-
-                  <div className="relative" ref={audioMenuRef}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sfx.playLatchLock();
-                        setAudioOpen((o) => !o);
-                        setExportOpen(false);
-                        setSaveOpen(false);
-                      }}
-                      aria-expanded={audioOpen}
-                      aria-haspopup="dialog"
-                      title="Audio Console — tune motor hum, relay resonance & siren pitch"
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-[3px] border font-mono text-[10px] font-bold tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
-                        audioOpen
-                          ? 'bg-[#2a2518] border-[#d4a64a] text-[#f3dc97] shadow-[0_0_12px_rgba(212,166,74,0.28)]'
-                          : 'bg-[#131618] border-[#495156] text-[#ded9c8] hover:border-[#d4a64a] hover:text-[#f3dc97]'
-                      }`}
-                    >
-                      <Volume2 className="w-3.5 h-3.5 text-[#d4a64a]" />
-                      <span>AUDIO</span>
-                      <span className="text-[9px] text-[#5cf2b9] tabular-nums">
-                        {Math.round(audioSettings.masterVolume * 100)}%
-                      </span>
-                    </button>
-                    {audioOpen && (
-                      <AudioSettingsOverlay
-                        settings={audioSettings}
-                        motorFreqHz={state.motor.frequencyHz}
-                        onChange={handleAudioSettingsChange}
-                        onClose={() => {
-                          sfx.playLatchLock();
-                          setAudioOpen(false);
-                        }}
-                      />
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2.5 sm:gap-3.5 px-3 py-2 rounded-[3px] bg-[#131618] border border-[#3a4044] shadow-inner">
-                    <StatusLed label="PWR" symbol="●" active={powered} tone="amber" />
-                    <StatusLed label="SAFE" symbol="●" active={powered && liveStatus === 'SAFE'} tone="safe" />
-                    <StatusLed label="WARN" symbol="▲" active={powered && liveStatus === 'WARN'} tone="warn" />
-                    <StatusLed label="FAULT" symbol="✖" active={powered && liveStatus === 'FAULT'} tone="fault" />
-                  </div>
+                {/* Cabinet Header Status: Faceted Jewel Pilot Lamps */}
+                <div className="flex items-center gap-2.5 sm:gap-3.5 px-3 py-2 rounded-[3px] bg-[#131618] border border-[#3a4044] shadow-inner mr-1">
+                  <StatusLed label="PWR" symbol="●" active={powered} tone="amber" />
+                  <StatusLed label="SAFE" symbol="●" active={powered && liveStatus === 'SAFE'} tone="safe" />
+                  <StatusLed label="WARN" symbol="▲" active={powered && liveStatus === 'WARN'} tone="warn" />
+                  <StatusLed label="FAULT" symbol="✖" active={powered && liveStatus === 'FAULT'} tone="fault" />
                 </div>
               </div>
 
@@ -743,7 +725,6 @@ export default function App() {
                       sfx.playLatchLock();
                       setSaveOpen((o) => !o);
                       setExportOpen(false);
-                      setAudioOpen(false);
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono rounded-[2px] bg-[#161a1d] border border-[#495156] text-[#ece6d5] hover:border-[#d4a64a] transition-colors cursor-pointer whitespace-nowrap"
                   >
@@ -794,7 +775,6 @@ export default function App() {
                       sfx.playLatchLock();
                       setExportOpen((o) => !o);
                       setSaveOpen(false);
-                      setAudioOpen(false);
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono rounded-[2px] bg-[#161a1d] border border-[#495156] text-[#f3dc97] hover:border-[#d4a64a] transition-colors cursor-pointer whitespace-nowrap"
                   >
@@ -1013,46 +993,123 @@ export default function App() {
                   />
                 </div>
 
-                {/* Dual Live CRT Blueprint Monitors */}
-                <div className="grid grid-cols-1 xl:grid-cols-[1.58fr_1fr] gap-3">
-                  <div className="crt-bezel rounded-[6px] p-1.5 flex flex-col gap-1">
-                    <div className="flex items-center justify-between px-2 py-0.5 font-mono text-[9px] tracking-[0.14em] text-[#8f9b93] border-b border-[#252c2b]">
-                      <span>CAD-400 · SECTION A-A CRT</span>
-                      <span className={dolActive ? 'text-amber-300' : motorActive ? 'text-[#5cf2b9]' : powered ? 'text-[#f59e0b]' : 'text-[#56605a]'}>
-                        {dolActive ? '⚡ DOL' : motorActive ? '● LIVE' : powered ? '▲ HOLD' : '○ OFF'}
-                      </span>
-                    </div>
-                    <div
-                      key={powered ? 'sec-crt-on' : 'sec-crt-off'}
-                      className={`crt-screen-overlay rounded-[5px] bg-[#040d0a] ${powered ? 'crt-screen-active' : ''}`}
-                    >
-                      {motorActive && <div className="crt-refresh-bar" aria-hidden="true" />}
-                      <CouplingCrossSectionSvg
-                        geometry={state.geometry}
-                        res={blueprintRes}
-                        powered={motorActive}
-                      />
-                    </div>
-                  </div>
-                  <div className="crt-bezel rounded-[6px] p-1.5 flex flex-col gap-1">
-                    <div className="flex items-center justify-between px-2 py-0.5 font-mono text-[9px] tracking-[0.14em] text-[#8f9b93] border-b border-[#252c2b]">
-                      <span>CAD-400 · END VIEW CRT</span>
-                      <span className={dolActive ? 'text-amber-300' : motorActive ? 'text-[#5cf2b9]' : powered ? 'text-[#f59e0b]' : 'text-[#56605a]'}>
-                        {dolActive ? '⚡ DOL' : motorActive ? '● LIVE' : powered ? '▲ HOLD' : '○ OFF'}
-                      </span>
-                    </div>
-                    <div
-                      key={powered ? 'end-crt-on' : 'end-crt-off'}
-                      className={`crt-screen-overlay rounded-[5px] bg-[#040d0a] ${powered ? 'crt-screen-active' : ''}`}
-                    >
-                      {motorActive && <div className="crt-refresh-bar" aria-hidden="true" />}
-                      <CouplingEndViewSvg
-                        geometry={state.geometry}
-                        res={blueprintRes}
-                        powered={motorActive}
-                      />
+                {/* Dual Live Interactive CRT Blueprint Monitors */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <span className="font-mono text-[10px] text-[#9aa59d]">
+                      Click any CAD part (shaft, key, hub, flange, bolts) to inspect live stress & highlight checks
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {selectedPart && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPart(null)}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono rounded-[2px] bg-[#161a1d] border border-[#495156] text-[#c8c2b0] hover:border-[#d4a64a] cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                          Clear Selection
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-pressed={heatmapMode}
+                        onClick={() => {
+                          sfx.playRotaryDetent();
+                          setHeatmapMode((m) => !m);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-mono rounded-[2px] border transition-colors cursor-pointer ${
+                          heatmapMode
+                            ? 'bg-[#362417] border-[#f97316] text-[#fed7aa] font-bold'
+                            : 'bg-[#161a1d] border-[#495156] text-[#d9d4c2] hover:border-[#d4a64a]'
+                        }`}
+                      >
+                        <Flame className={`w-3 h-3 ${heatmapMode ? 'text-[#fb923c]' : 'text-[#9aa59d]'}`} />
+                        {heatmapMode ? 'Heatmap: ON (H)' : 'Stress Heatmap (H)'}
+                      </button>
                     </div>
                   </div>
+
+                  <div className="grid grid-cols-1 xl:grid-cols-[1.58fr_1fr] gap-3">
+                    <div className="crt-bezel rounded-[6px] p-1.5 flex flex-col gap-1">
+                      <div className="flex items-center justify-between px-2 py-0.5 font-mono text-[9px] tracking-[0.14em] text-[#8f9b93] border-b border-[#252c2b]">
+                        <span>CAD-400 · SECTION A-A CRT</span>
+                        <span className={dolActive ? 'text-amber-300' : motorActive ? 'text-[#5cf2b9]' : powered ? 'text-[#f59e0b]' : 'text-[#56605a]'}>
+                          {dolActive ? '⚡ DOL' : motorActive ? '● LIVE' : powered ? '▲ HOLD' : '○ OFF'}
+                        </span>
+                      </div>
+                      <div
+                        key={powered ? 'sec-crt-on' : 'sec-crt-off'}
+                        className={`crt-screen-overlay rounded-[5px] bg-[#040d0a] ${powered ? 'crt-screen-active' : ''}`}
+                      >
+                        {motorActive && <div className="crt-refresh-bar" aria-hidden="true" />}
+                        <CouplingCrossSectionSvg
+                          geometry={state.geometry}
+                          res={blueprintRes}
+                          powered={motorActive}
+                          fit={activeFit}
+                          surfaceRaUm={metrology.surfaceRaUm}
+                          heatmapMode={heatmapMode}
+                          selectedPart={selectedPart}
+                          onSelectPart={handleSelectCadPart}
+                        />
+                      </div>
+                    </div>
+                    <div className="crt-bezel rounded-[6px] p-1.5 flex flex-col gap-1">
+                      <div className="flex items-center justify-between px-2 py-0.5 font-mono text-[9px] tracking-[0.14em] text-[#8f9b93] border-b border-[#252c2b]">
+                        <span>CAD-400 · END VIEW CRT</span>
+                        <span className={dolActive ? 'text-amber-300' : motorActive ? 'text-[#5cf2b9]' : powered ? 'text-[#f59e0b]' : 'text-[#56605a]'}>
+                          {dolActive ? '⚡ DOL' : motorActive ? '● LIVE' : powered ? '▲ HOLD' : '○ OFF'}
+                        </span>
+                      </div>
+                      <div
+                        key={powered ? 'end-crt-on' : 'end-crt-off'}
+                        className={`crt-screen-overlay rounded-[5px] bg-[#040d0a] ${powered ? 'crt-screen-active' : ''}`}
+                      >
+                        {motorActive && <div className="crt-refresh-bar" aria-hidden="true" />}
+                        <CouplingEndViewSvg
+                          geometry={state.geometry}
+                          res={blueprintRes}
+                          powered={motorActive}
+                          keyFitId={metrology.keyFitId}
+                          heatmapMode={heatmapMode}
+                          selectedPart={selectedPart}
+                          onSelectPart={handleSelectCadPart}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Live Clicked Part Inspector Strip */}
+                  {selectedPartDetails && (
+                    <div className="panel-plate rounded-[3px] px-3 py-2 border border-[#d4a64a]/70 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px]">
+                        <div>
+                          <span className="text-[#d4a64a] font-bold">{selectedPartDetails.title}</span>
+                          <span className="text-[#9fa79f] ml-2 text-[10px]">{selectedPartDetails.material}</span>
+                        </div>
+                        {selectedPartDetails.checks.map((c) => (
+                          <div key={c.id} className="flex items-center gap-2 bg-[#14181a] border border-[#323a3f] rounded-[2px] px-2 py-0.5 tabular-nums">
+                            <span className="text-slate-300 text-[10px]">{c.mode}:</span>
+                            <span className="text-slate-100 font-bold">{(c.stressMpa * dolStressScale).toFixed(1)} MPa</span>
+                            <span className="text-[#9aa59d]">SF {(c.sfGoverning / Math.max(0.01, dolStressScale)).toFixed(2)}</span>
+                            <span className={c.status === 'FAULT' ? 'text-red-400 font-bold' : c.status === 'WARN' ? 'text-amber-300 font-bold' : 'text-emerald-400 font-bold'}>
+                              {(c.utilizationPct * dolStressScale).toFixed(0)}%
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sfx.playTabSelect();
+                          setActiveTab('validation');
+                        }}
+                        className="px-2.5 py-1 text-[10px] font-mono font-bold rounded-[2px] bg-[#2e291d] border border-[#d4a64a] text-[#f5df9c] hover:bg-[#3b3424] cursor-pointer whitespace-nowrap"
+                      >
+                        Open in Stress & Checks
+                      </button>
+                    </div>
+                  )}
                 </div>
               </main>
             </div>
@@ -1096,6 +1153,8 @@ export default function App() {
                 onLoadRun={handleLoadRun}
                 onDeleteRun={handleDeleteRun}
                 onSaveRunQuick={handleSaveRun}
+                selectedPart={selectedPart}
+                onSelectPart={handleSelectCadPart}
               />
             </div>
 
@@ -1107,8 +1166,10 @@ export default function App() {
                 </span>
                 <span>{state.metadata.university}</span>
               </div>
-              <div className="flex items-center gap-4">
-                <span>Offline-ready · Local browser storage</span>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-[#9aa59d] text-[9.5px]">
+                  Keys: Space Run/Stop · D DOL · H Heatmap · 1–4 Stages · Esc Clear
+                </span>
                 <VentLouvers count={2} className="hidden sm:flex w-16" />
               </div>
             </footer>
@@ -1125,18 +1186,8 @@ export default function App() {
         </div>
       </div>
 
-      {/* Full-Screen 3D Closed Electrical Enclosure Door Intro */}
-      <EnclosureDoorOverlay
-        doorState={doorState}
-        course={state.metadata.course}
-        sampleId={state.metadata.sampleId}
-        groupNumber={state.metadata.groupNumber}
-        university={state.metadata.university}
-        onUnlatch={handleUnlatchDoor}
-      />
-
       {/* Clean Light-Paper Academic Print-to-PDF Report */}
-      <PrintReport state={state} res={res} savedRuns={savedRuns} />
+      <PrintReport state={state} res={res} savedRuns={savedRuns} metrology={metrology} />
     </>
   );
 }

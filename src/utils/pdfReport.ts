@@ -5,8 +5,10 @@ import type { AnalysisResult } from '../engineering/solver';
 import {
   METROLOGY_DIMS,
   computeBoltClampingAndSlip,
+  computeFatigueAndMisalignment,
   computeIsoShaftHubFit,
   computeTrialStats,
+  computeUncertaintySFBand,
   evaluateHalfMassMatch,
   type MetrologyState,
 } from '../engineering/reverseEng';
@@ -450,6 +452,19 @@ export async function exportCouplingPdf(
       0.2,
       metrology.frictionMu
     );
+    const fatigue = computeFatigueAndMisalignment({
+      dMm: geometry.d,
+      shaftSpanMm: geometry.shaftSpanMm,
+      speedRpm: res.speedRpm,
+      torqueNomNm: res.torqueNomNm,
+      shaftSyMpa: res.shaftMat.sy,
+      shaftSutMpa: res.shaftMat.sut,
+      surfaceRaUm: metrology.surfaceRaUm,
+      torqueRipplePct: metrology.torqueRipplePct,
+      misalignmentDeg: metrology.misalignmentDeg,
+      dutyHours: metrology.dutyHours,
+    });
+    const uncertainty = computeUncertaintySFBand(motor, geometry, state.materials, metrology);
     const halfCadKg = res.bom[0]?.unitMassKg ?? 0;
     const measuredKg = metrology.measuredHalfMassKg.trim() ? Number(metrology.measuredHalfMassKg) : null;
     const massCheck = evaluateHalfMassMatch(
@@ -485,6 +500,20 @@ export async function exportCouplingPdf(
           'Bolt Preload & Friction Slip',
           pdfText(`${slip.nBolts}xM${slip.boltDiaMm} Cl ${slip.boltClassId} | K=0.20, mu=${metrology.frictionMu.toFixed(2)} | Tf=${slip.targetTorqueNm.toFixed(1)} N*m`),
           pdfText(`T_fric=${slip.frictionTorqueNm.toFixed(0)} N*m vs Td=${res.torqueDesignNm.toFixed(0)} N*m | SF=${slip.slipSF.toFixed(2)}x (${slip.status})`),
+        ],
+        [
+          'Fatigue & Misalignment',
+          pdfText(`Ripple +/-${metrology.torqueRipplePct}% | alpha=${metrology.misalignmentDeg} deg | Ra=${metrology.surfaceRaUm} um`),
+          pdfText(
+            `Se=${fatigue.seMpa.toFixed(1)} MPa | Goodman SF=${fatigue.goodmanSF.toFixed(2)}x | ${
+              fatigue.estLifeHours === null ? 'INFINITE' : `${fatigue.estLifeHours.toFixed(0)} hr`
+            } (${fatigue.status})`
+          ),
+        ],
+        [
+          'Uncertainty SF Band (+/-d)',
+          pdfText(`Top driver: ${uncertainty.topContributor.symbol} (+/-${uncertainty.topContributor.deltaMm.toFixed(3)} mm) | spread +/-${uncertainty.worstSpreadPct.toFixed(2)}%`),
+          pdfText(`Min SF [${uncertainty.minSFLow.toFixed(2)} .. ${uncertainty.minSFHigh.toFixed(2)}] | nom ${uncertainty.minSFNom.toFixed(2)} (${uncertainty.status})`),
         ],
         ...(metrology.visualNotes.trim()
           ? [['Inspection / Spark Notes', pdfText(metrology.visualNotes), 'Recorded']]

@@ -5,8 +5,10 @@ import {
   type CouplingGeometry,
   type HubMaterial,
   type MaterialSelection,
+  type MotorInputs,
   type StatusLevel,
 } from './data';
+import { solveCoupling } from './solver';
 
 export const METROLOGY_STORAGE_KEY = 'rfc_analyzer_metrology_v1';
 
@@ -387,6 +389,123 @@ export function formatBoltClockLabel(index: number, count: number): string {
   return `${deg}°`;
 }
 
+// --- Shaft Fatigue & Cyclic Misalignment Life Check (Marin + Modified Goodman + Basquin) ---
+
+export interface FatigueResult {
+  ka: number;             // Surface finish factor from Ra
+  kb: number;             // Size factor from shaft diameter d
+  kc: number;             // Loading/reliability factor (combined torsion + bending)
+  seMpa: number;          // Marin-modified endurance limit (MPa)
+  sigmaMeanMpa: number;   // von Mises mean stress σ'_m (MPa)
+  sigmaAltMpa: number;    // von Mises alternating stress σ'_a (MPa)
+  bendingAltMpa: number;  // Cyclic bending from rigid angular misalignment (MPa)
+  tauAltMpa: number;      // Alternating torsional shear from torque ripple (MPa)
+  goodmanSF: number;      // Modified Goodman safety factor
+  designCycles: number;   // Total stress cycles over requested duty hours
+  estLifeCycles: number | null; // null = infinite life (>= 10^6)
+  estLifeHours: number | null;
+  status: StatusLevel;
+}
+
+export function computeFatigueAndMisalignment(params: {
+  dMm: number;
+  shaftSpanMm: number;
+  speedRpm: number;
+  torqueNomNm: number;
+  shaftSyMpa: number;
+  shaftSutMpa: number;
+  surfaceRaUm: number;
+  torqueRipplePct: number;
+  misalignmentDeg: number;
+  dutyHours: number;
+}): FatigueResult {
+  const d = Math.max(6, params.dMm);
+  const L = Math.max(80, params.shaftSpanMm);
+  const rpm = Math.max(1, params.speedRpm);
+  const sut = Math.max(200, params.shaftSutMpa);
+  const ripple = Math.max(0, Math.min(100, params.torqueRipplePct)) / 100;
+  const alphaRad = (Math.max(0, Math.min(2.0, params.misalignmentDeg)) * Math.PI) / 180;
+  const dutyHrs = Math.max(100, params.dutyHours);
+
+  // Unmodified endurance limit Se' ≈ 0.5 Sut (capped at 700 MPa for steel)
+  const sePrime = Math.min(700, 0.5 * sut);
+  // Surface finish factor ka linked to active machined Ra (µm)
+  const ka =
+    params.surfaceRaUm <= 0.4
+      ? 0.92
+      : params.surfaceRaUm <= 0.8
+        ? 0.86
+        : params.surfaceRaUm <= 1.6
+          ? 0.78
+          : params.surfaceRaUm <= 3.2
+            ? 0.69
+            : 0.58;
+  // Shigley size factor kb
+  const kb = d <= 51 ? Math.min(1.0, 1.24 * Math.pow(d, -0.107)) : 1.51 * Math.pow(d, -0.157);
+  // Reliability (99%) * combined load factor
+  const kc = 0.814;
+  const seMpa = Math.max(20, ka * kb * kc * sePrime);
+
+  // Keyway fatigue stress concentration factors (DIN 6885-1 sled-runner / end-milled)
+  const kfBend = 2.0;
+  const kfsTors = 1.6;
+
+  // Mean & alternating torsional shear stress (nominal torque + ripple)
+  const tNomNmm = Math.max(0, params.torqueNomNm) * 1000;
+  const tauMean = (16 * tNomNmm) / (Math.PI * Math.pow(d, 3));
+  const tauAlt = tauMean * ripple;
+
+  // Cyclic bending stress induced by rigid coupling angular misalignment α over shaft span
+  // σ_b ≈ E * (d / 2) * tan(α) / (L / 2) = E * d * tan(α) / L
+  const E_MPA = 205000;
+  const bendingAlt = (E_MPA * d * Math.tan(alphaRad)) / L;
+
+  // Equivalent von Mises mean & alternating stresses (with fatigue notch factors)
+  const sigmaMeanMpa = Math.sqrt(3) * kfsTors * tauMean;
+  const sigmaAltMpa = Math.sqrt(
+    Math.pow(kfBend * bendingAlt, 2) + 3 * Math.pow(kfsTors * tauAlt, 2)
+  );
+
+  const invGoodman = sigmaAltMpa / seMpa + sigmaMeanMpa / sut;
+  const goodmanSF = invGoodman > 1e-6 ? 1 / invGoodman : 99;
+  const designCycles = rpm * 60 * dutyHrs;
+
+  // Equivalent completely-reversed stress σ_rev = σ_a / (1 - σ_m / Sut)
+  const denom = Math.max(0.05, 1 - sigmaMeanMpa / sut);
+  const sigmaRev = sigmaAltMpa / denom;
+  let estLifeCycles: number | null = null;
+  let estLifeHours: number | null = null;
+
+  if (sigmaRev > seMpa && sigmaRev > 0) {
+    // Basquin S-N curve between (10^3, 0.9*Sut) and (10^6, Se)
+    const fSut = 0.9 * sut;
+    const b = -Math.log10(Math.max(1.05, fSut / seMpa)) / 3;
+    const a = (fSut * fSut) / seMpa;
+    const nCycles = Math.pow(Math.max(1e-3, sigmaRev / a), 1 / b);
+    estLifeCycles = Math.max(1, Math.min(1e9, nCycles));
+    estLifeHours = estLifeCycles / (rpm * 60);
+  }
+
+  const status: StatusLevel =
+    goodmanSF >= 1.5 ? 'SAFE' : goodmanSF >= 1.0 ? 'WARN' : 'FAULT';
+
+  return {
+    ka,
+    kb,
+    kc,
+    seMpa,
+    sigmaMeanMpa,
+    sigmaAltMpa,
+    bendingAltMpa: bendingAlt,
+    tauAltMpa: tauAlt,
+    goodmanSF,
+    designCycles,
+    estLifeCycles,
+    estLifeHours,
+    status,
+  };
+}
+
 // --- Full Persisted Metrology & Fit State ---
 
 export interface MetrologyState {
@@ -398,6 +517,9 @@ export interface MetrologyState {
   measuredHalfMassKg: string;
   magnetResponse: MagnetResponse;
   visualNotes: string;
+  torqueRipplePct: number;
+  misalignmentDeg: number;
+  dutyHours: number;
 }
 
 export function createEmptyMetrologyState(geometry?: CouplingGeometry): MetrologyState {
@@ -420,6 +542,9 @@ export function createEmptyMetrologyState(geometry?: CouplingGeometry): Metrolog
     measuredHalfMassKg: '',
     magnetResponse: 'ferromagnetic',
     visualNotes: '',
+    torqueRipplePct: 12,
+    misalignmentDeg: 0.04,
+    dutyHours: 10000,
   };
 }
 
@@ -469,8 +594,176 @@ export function loadMetrologyState(geometry: CouplingGeometry): MetrologyState {
           ? parsed.magnetResponse
           : 'ferromagnetic',
       visualNotes: typeof parsed.visualNotes === 'string' ? parsed.visualNotes : '',
+      torqueRipplePct:
+        typeof parsed.torqueRipplePct === 'number' && parsed.torqueRipplePct >= 0
+          ? parsed.torqueRipplePct
+          : fallback.torqueRipplePct,
+      misalignmentDeg:
+        typeof parsed.misalignmentDeg === 'number' && parsed.misalignmentDeg >= 0
+          ? parsed.misalignmentDeg
+          : fallback.misalignmentDeg,
+      dutyHours:
+        typeof parsed.dutyHours === 'number' && parsed.dutyHours >= 100
+          ? parsed.dutyHours
+          : fallback.dutyHours,
     };
   } catch {
     return fallback;
   }
 }
+
+// --- Measurement Uncertainty Propagation (Worst-Case ±δ Tolerance Band on Safety Factors) ---
+
+export interface UncertaintyRow {
+  id: string;
+  component: string;
+  mode: string;
+  sfLow: number;
+  sfNom: number;
+  sfHigh: number;
+  bandPct: number; // ±((sfHigh - sfLow) / (2 * sfNom)) * 100
+  targetSF: number;
+  status: StatusLevel;
+}
+
+export interface UncertaintyBandResult {
+  rows: UncertaintyRow[];
+  minSFLow: number;
+  minSFNom: number;
+  minSFHigh: number;
+  worstSpreadPct: number;
+  topContributor: { symbol: string; deltaMm: number; sfDropPct: number };
+  usingNominalCount: number;
+  status: StatusLevel;
+}
+
+/**
+ * Propagates each caliper/micrometer uncertainty ±δ from metrology.trials onto the active geometry
+ * via conservative corner (worst-case) evaluation: shrinking load-bearing dims for SF_low and
+ * expanding them for SF_high. Falls back to instrument resolution when a dim has < 2 readings.
+ */
+export function computeUncertaintySFBand(
+  motor: MotorInputs,
+  geometry: CouplingGeometry,
+  materials: MaterialSelection,
+  metrology: MetrologyState
+): UncertaintyBandResult {
+  const nomRes = solveCoupling(motor, geometry, materials);
+  const deltas: Record<MetrologyDimKey, number> = {
+    d: 0.02,
+    dh: 0.02,
+    lh: 0.02,
+    Dbc: 0.02,
+    Do: 0.02,
+    tf: 0.02,
+    ts: 0.02,
+    db: 0.005,
+    Lk: 0.02,
+  };
+  let usingNominalCount = 0;
+
+  for (const meta of METROLOGY_DIMS) {
+    const stats = computeTrialStats(metrology.trials[meta.key]);
+    if (stats.count >= 2 && stats.uncertainty !== null) {
+      deltas[meta.key] = stats.uncertainty;
+    } else {
+      deltas[meta.key] = stats.resMm;
+      usingNominalCount += 1;
+    }
+  }
+
+  // All 7 stress formulas decrease as load-bearing dimensions increase (d, dh, Dbc, tf, db, Lk)
+  const lowGeom: CouplingGeometry = {
+    ...geometry,
+    d: Math.max(6, geometry.d - deltas.d),
+    dh: Math.max(8, geometry.dh - deltas.dh),
+    lh: Math.max(8, geometry.lh - deltas.lh),
+    Dbc: Math.max(12, geometry.Dbc - deltas.Dbc),
+    Do: Math.max(16, geometry.Do - deltas.Do),
+    tf: Math.max(3, geometry.tf - deltas.tf),
+    ts: Math.max(2, geometry.ts - deltas.ts),
+    db: Math.max(4, geometry.db - deltas.db),
+    Lk: Math.max(4, geometry.Lk - deltas.Lk),
+  };
+
+  const highGeom: CouplingGeometry = {
+    ...geometry,
+    d: geometry.d + deltas.d,
+    dh: geometry.dh + deltas.dh,
+    lh: geometry.lh + deltas.lh,
+    Dbc: geometry.Dbc + deltas.Dbc,
+    Do: geometry.Do + deltas.Do,
+    tf: geometry.tf + deltas.tf,
+    ts: geometry.ts + deltas.ts,
+    db: geometry.db + deltas.db,
+    Lk: geometry.Lk + deltas.Lk,
+  };
+
+  const lowRes = solveCoupling(motor, lowGeom, materials);
+  const highRes = solveCoupling(motor, highGeom, materials);
+
+  const rows: UncertaintyRow[] = nomRes.stresses.map((sNom, idx) => {
+    const sLow = lowRes.stresses[idx];
+    const sHigh = highRes.stresses[idx];
+    const sfLow = Math.min(sLow.sfGoverning, sNom.sfGoverning, sHigh.sfGoverning);
+    const sfHigh = Math.max(sLow.sfGoverning, sNom.sfGoverning, sHigh.sfGoverning);
+    const bandPct =
+      sNom.sfGoverning > 0
+        ? ((sfHigh - sfLow) / (2 * sNom.sfGoverning)) * 100
+        : 0;
+    const status: StatusLevel =
+      sfLow < 1.2
+        ? 'FAULT'
+        : sfLow < sNom.targetSF
+          ? 'WARN'
+          : 'SAFE';
+    return {
+      id: sNom.id,
+      component: sNom.component,
+      mode: sNom.mode,
+      sfLow,
+      sfNom: sNom.sfGoverning,
+      sfHigh,
+      bandPct,
+      targetSF: sNom.targetSF,
+      status,
+    };
+  });
+
+  // Identify single dominant measurement uncertainty contributor on minSF
+  let topContributor = { symbol: 'd', deltaMm: deltas.d, sfDropPct: 0 };
+  const sensitivityKeys: MetrologyDimKey[] = ['d', 'dh', 'Dbc', 'tf', 'db', 'Lk'];
+  for (const key of sensitivityKeys) {
+    const perturbed: CouplingGeometry = {
+      ...geometry,
+      [key]: Math.max(key === 'db' ? 4 : 6, geometry[key] - deltas[key]),
+    };
+    const pRes = solveCoupling(motor, perturbed, materials);
+    const dropPct =
+      nomRes.minSF > 0 ? Math.max(0, ((nomRes.minSF - pRes.minSF) / nomRes.minSF) * 100) : 0;
+    if (dropPct > topContributor.sfDropPct) {
+      topContributor = { symbol: key, deltaMm: deltas[key], sfDropPct: dropPct };
+    }
+  }
+
+  const minSFLow = Math.min(...rows.map((r) => r.sfLow));
+  const minSFHigh = Math.min(...rows.map((r) => r.sfHigh));
+  const worstSpreadPct = Math.max(...rows.map((r) => r.bandPct));
+  const status: StatusLevel = rows.some((r) => r.status === 'FAULT')
+    ? 'FAULT'
+    : rows.some((r) => r.status === 'WARN')
+      ? 'WARN'
+      : 'SAFE';
+
+  return {
+    rows,
+    minSFLow,
+    minSFNom: nomRes.minSF,
+    minSFHigh,
+    worstSpreadPct,
+    topContributor,
+    usingNominalCount,
+    status,
+  };
+}
+

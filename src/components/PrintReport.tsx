@@ -1,6 +1,16 @@
 import React from 'react';
 import type { AppState, SavedRun } from '../engineering/data';
 import type { AnalysisResult } from '../engineering/solver';
+import {
+  METROLOGY_DIMS,
+  computeBoltClampingAndSlip,
+  computeFatigueAndMisalignment,
+  computeIsoShaftHubFit,
+  computeTrialStats,
+  computeUncertaintySFBand,
+  evaluateHalfMassMatch,
+  type MetrologyState,
+} from '../engineering/reverseEng';
 import { CouplingCrossSectionSvg, CouplingEndViewSvg } from './CouplingSchematics';
 
 /** Dedicated clean light-paper engineering report layout rendered only during print / PDF export */
@@ -8,12 +18,15 @@ export function PrintReport({
   state,
   res,
   savedRuns,
+  metrology,
 }: {
   state: AppState;
   res: AnalysisResult;
   savedRuns: SavedRun[];
+  metrology?: MetrologyState;
 }) {
   const { metadata, motor, geometry } = state;
+  const activeFit = metrology ? computeIsoShaftHubFit(geometry.d, metrology.shaftHubFitId) : undefined;
 
   return (
     <div className="print-only-report font-sans text-slate-900">
@@ -65,10 +78,23 @@ export function PrintReport({
       {/* Dual Vector Schematics */}
       <div className="grid grid-cols-5 gap-3 mb-4 print-avoid-break">
         <div className="col-span-3" data-pdf-svg="cross-section">
-          <CouplingCrossSectionSvg geometry={geometry} res={res} powered printMode />
+          <CouplingCrossSectionSvg
+            geometry={geometry}
+            res={res}
+            powered
+            printMode
+            fit={activeFit}
+            surfaceRaUm={metrology?.surfaceRaUm}
+          />
         </div>
         <div className="col-span-2" data-pdf-svg="end-view">
-          <CouplingEndViewSvg geometry={geometry} res={res} powered printMode />
+          <CouplingEndViewSvg
+            geometry={geometry}
+            res={res}
+            powered
+            printMode
+            keyFitId={metrology?.keyFitId}
+          />
         </div>
       </div>
 
@@ -229,6 +255,119 @@ export function PrintReport({
           </table>
         </div>
       )}
+
+      {metrology && activeFit && (() => {
+        const slip = computeBoltClampingAndSlip(
+          geometry,
+          state.materials,
+          res.torqueDesignNm,
+          0.2,
+          metrology.frictionMu
+        );
+        const fatigue = computeFatigueAndMisalignment({
+          dMm: geometry.d,
+          shaftSpanMm: geometry.shaftSpanMm,
+          speedRpm: res.speedRpm,
+          torqueNomNm: res.torqueNomNm,
+          shaftSyMpa: res.shaftMat.sy,
+          shaftSutMpa: res.shaftMat.sut,
+          surfaceRaUm: metrology.surfaceRaUm,
+          torqueRipplePct: metrology.torqueRipplePct,
+          misalignmentDeg: metrology.misalignmentDeg,
+          dutyHours: metrology.dutyHours,
+        });
+        const uncertainty = computeUncertaintySFBand(motor, geometry, state.materials, metrology);
+        const halfCadKg = res.bom[0]?.unitMassKg ?? 0;
+        const measuredKg = metrology.measuredHalfMassKg.trim() ? Number(metrology.measuredHalfMassKg) : null;
+        const massCheck = evaluateHalfMassMatch(
+          measuredKg !== null && Number.isFinite(measuredKg) ? measuredKg : null,
+          halfCadKg,
+          state.materials.hubId,
+          metrology.magnetResponse
+        );
+        return (
+          <div className="mt-4 print-avoid-break">
+            <h2 className="text-[11pt] font-bold border-b border-slate-400 pb-1 mb-2">
+              7. Metrology Log, ISO 286-1 Fits & Physical Verification
+            </h2>
+            <table className="w-full text-[7.5pt] font-mono border-collapse mb-3">
+              <thead>
+                <tr className="bg-slate-100">
+                  <th className="border border-slate-300 p-1 text-left">Dimension</th>
+                  <th className="border border-slate-300 p-1 text-left">Instr.</th>
+                  <th className="border border-slate-300 p-1 text-right">0°</th>
+                  <th className="border border-slate-300 p-1 text-right">120°</th>
+                  <th className="border border-slate-300 p-1 text-right">240°</th>
+                  <th className="border border-slate-300 p-1 text-right">Mean (mm)</th>
+                  <th className="border border-slate-300 p-1 text-right">Uncert.</th>
+                  <th className="border border-slate-300 p-1 text-left">Check</th>
+                </tr>
+              </thead>
+              <tbody>
+                {METROLOGY_DIMS.map((meta) => {
+                  const entry = metrology.trials[meta.key];
+                  const st = computeTrialStats(entry);
+                  return (
+                    <tr key={meta.key}>
+                      <td className="border border-slate-300 p-1">{meta.symbol} ({meta.label})</td>
+                      <td className="border border-slate-300 p-1">{entry.instrument}</td>
+                      <td className="border border-slate-300 p-1 text-right">{entry.t1 || '—'}</td>
+                      <td className="border border-slate-300 p-1 text-right">{entry.t2 || '—'}</td>
+                      <td className="border border-slate-300 p-1 text-right">{entry.t3 || '—'}</td>
+                      <td className="border border-slate-300 p-1 text-right">{st.mean !== null ? st.mean.toFixed(meta.isIntegerIso ? 1 : 2) : '—'}</td>
+                      <td className="border border-slate-300 p-1 text-right">{st.uncertainty !== null ? `±${st.uncertainty.toFixed(3)}` : '—'}</td>
+                      <td className="border border-slate-300 p-1 font-bold">{st.status === 'EMPTY' ? '—' : st.status}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+
+            <table className="w-full text-[8pt] font-mono border-collapse">
+              <thead>
+                <tr className="bg-slate-100">
+                  <th className="border border-slate-300 p-1.5 text-left">Verification Item</th>
+                  <th className="border border-slate-300 p-1.5 text-left">Specification / Measured</th>
+                  <th className="border border-slate-300 p-1.5 text-left">Computed Result / Verdict</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="border border-slate-300 p-1.5">ISO 286-1 Shaft–Hub Fit</td>
+                  <td className="border border-slate-300 p-1.5">{activeFit.fitId} ({activeFit.bandLabel}) · Key {metrology.keyFitId} · Ra {metrology.surfaceRaUm} µm</td>
+                  <td className="border border-slate-300 p-1.5">{activeFit.classification} ({activeFit.minClearanceUm >= 0 ? '+' : ''}{activeFit.minClearanceUm} to {activeFit.maxClearanceUm >= 0 ? '+' : ''}{activeFit.maxClearanceUm} µm)</td>
+                </tr>
+                <tr>
+                  <td className="border border-slate-300 p-1.5">Coupling Half Mass Check</td>
+                  <td className="border border-slate-300 p-1.5">Weighed: {measuredKg !== null ? `${measuredKg.toFixed(3)} kg` : 'N/A'} · CAD: {halfCadKg.toFixed(3)} kg · Magnet: {metrology.magnetResponse}</td>
+                  <td className="border border-slate-300 p-1.5">{massCheck.status === 'EMPTY' ? 'Not recorded' : `${massCheck.status} (${massCheck.deltaPct! >= 0 ? '+' : ''}${massCheck.deltaPct!.toFixed(1)}%)`}</td>
+                </tr>
+                <tr>
+                  <td className="border border-slate-300 p-1.5">Bolt Preload & Friction Slip</td>
+                  <td className="border border-slate-300 p-1.5">{slip.nBolts}×M{slip.boltDiaMm} Cl {slip.boltClassId} · μ={metrology.frictionMu.toFixed(2)} · Tf={slip.targetTorqueNm.toFixed(1)} N·m</td>
+                  <td className="border border-slate-300 p-1.5">T_fric={slip.frictionTorqueNm.toFixed(0)} vs Td={res.torqueDesignNm.toFixed(0)} N·m · SF={slip.slipSF.toFixed(2)}× ({slip.status})</td>
+                </tr>
+                <tr>
+                  <td className="border border-slate-300 p-1.5">Fatigue & Misalignment</td>
+                  <td className="border border-slate-300 p-1.5">Ripple ±{metrology.torqueRipplePct}% · α={metrology.misalignmentDeg}° · Ra {metrology.surfaceRaUm} µm</td>
+                  <td className="border border-slate-300 p-1.5">Se={fatigue.seMpa.toFixed(1)} MPa · Goodman SF={fatigue.goodmanSF.toFixed(2)}× · {fatigue.estLifeHours === null ? 'INFINITE' : `${fatigue.estLifeHours.toFixed(0)} hr`} ({fatigue.status})</td>
+                </tr>
+                <tr>
+                  <td className="border border-slate-300 p-1.5">Uncertainty SF Band (±δ)</td>
+                  <td className="border border-slate-300 p-1.5">Top driver: {uncertainty.topContributor.symbol} (±{uncertainty.topContributor.deltaMm.toFixed(3)} mm)</td>
+                  <td className="border border-slate-300 p-1.5">Min SF [{uncertainty.minSFLow.toFixed(2)} … {uncertainty.minSFHigh.toFixed(2)}] · nom {uncertainty.minSFNom.toFixed(2)} ({uncertainty.status})</td>
+                </tr>
+                {metrology.visualNotes.trim() && (
+                  <tr>
+                    <td className="border border-slate-300 p-1.5">Inspection Notes</td>
+                    <td className="border border-slate-300 p-1.5" colSpan={2}>{metrology.visualNotes}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        );
+      })()}
     </div>
   );
 }
